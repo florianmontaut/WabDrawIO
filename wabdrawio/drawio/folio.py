@@ -16,13 +16,14 @@ reporte sur tous les folios.
 from __future__ import annotations
 
 import base64
+import json
 import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from ..model import FORMATS_MM, Project, TitleBlock
+from ..model import FORMATS_MM, Project, Revision, TitleBlock
 from .core import Cell, Geometry, style
 
 A3_W, A3_H = 1654, 1169
@@ -297,11 +298,23 @@ def clear_layer(root: ET.Element, layer_id: str, own_prefix: str) -> None:
                 cell.set("parent", "1")
 
 
+def _plan_revisions(pages: list) -> list[Revision]:
+    for _, model in pages:
+        for e in model.find("root"):
+            if e.get("id") == "wab:revisions":
+                try:
+                    return [Revision(**r) for r in json.loads(e.get("wab_revisions") or "[]")]
+                except (ValueError, TypeError):
+                    return []
+    return []
+
+
 def apply_folios(pages: list, project: Project, scale: float, fmt: str = "A3") -> int:
     """(Re)dessine cadre + cartouche sur chaque page, au format fmt x scale.
     Les folios sont numérotés par document (câblage d'un côté, synoptique de l'autre)."""
     g = FolioGeometry(scale, fmt)
     pw, ph = g.page
+    extra_revs = _plan_revisions(pages)
     docs: dict[str, list[str]] = {}
     for name, _ in pages:
         docs.setdefault(document_of(name), []).append(name)
@@ -309,6 +322,9 @@ def apply_folios(pages: list, project: Project, scale: float, fmt: str = "A3") -
         doc = document_of(name)
         n, total = docs[doc].index(name) + 1, len(docs[doc])
         tb = project.synoptic_title_block if doc == "synoptic" and project.synoptic_title_block else project.title_block
+        if doc == "wiring" and extra_revs:   # révisions enregistrées dans le plan (« Nouvelle révision »)
+            known = {r.rev for r in tb.revisions}
+            tb = tb.model_copy(update={"revisions": list(tb.revisions) + [r for r in extra_revs if r.rev not in known]})
         model.set("pageWidth", f"{pw:g}")
         model.set("pageHeight", f"{ph:g}")
         model.set("pageScale", "1")

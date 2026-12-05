@@ -120,10 +120,15 @@ def _font_color(pin: Optional[Pin]) -> Optional[str]:
     return None
 
 
+def conn_ref(instance: str, ref: str) -> str:
+    """Repère complet : « LV-P3 » ; un connecteur externe n'a pas d'instance : « J3 »."""
+    return f"{instance}-{ref}" if instance else ref
+
+
 def _pin_data(instance: str, conn: BoardConnector, pin: Pin) -> dict[str, str]:
     data = {
         "wab_type": "pin",
-        "wab_pin": f"{instance}-{conn.ref}/{pin.n}",
+        "wab_pin": f"{conn_ref(instance, conn.ref)}/{pin.n}",
         "signal_board": pin.name,
         "kind": pin.kind.value,
     }
@@ -142,7 +147,8 @@ class ConnectorDrawing:
 
 def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
                    x: float = 0, y: float = 0, parent: str = "1",
-                   render: Render = "ports", k: float = 1.0) -> ConnectorDrawing:
+                   render: Render = "ports", k: float = 1.0, alias: str = "",
+                   external: bool = False) -> ConnectorDrawing:
     """k : taille d'affichage (hauteur de ligne, colonnes, polices), réglable par l'utilisateur
     pour libérer de la place à la symbolique de l'équipement autour des connecteurs."""
     rows = layout_rows(conn)
@@ -152,7 +158,8 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
     table_w = sum(widths)
     table_h = head_h + row_h * len(rows)
     total_h = table_h + cap_h
-    ref = f"{instance}-{conn.ref}"
+    ref = conn_ref(instance, conn.ref)
+    header = ref + (f' / <font color="#FF0000">{alias}</font>' if alias else "")
 
     group_id = make_id("conn", instance, conn.ref)
     cells: list[Cell] = [Cell(
@@ -162,20 +169,21 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
         data={"wab_type": "connector", "wab_conn": ref, "connector_type": ctype.id,
               "family": ctype.family, "n_points": str(ctype.n_points),
               "article_code": ctype.article_code or "", "manufacturer": ctype.manufacturer or "",
-              "function": conn.function or ""},
+              "function": conn.function or "", "alias": alias,
+              **({"wab_external": "1"} if external else {})},
     )]
 
     head_id = make_id("table", instance, conn.ref)
     if render == "table":
         cells.append(Cell(
-            id=head_id, parent=group_id, value=ref,
+            id=head_id, parent=group_id, value=header,
             style=style("shape=table", startSize=head_h, container=1, collapsible=0,
                         childLayout="tableLayout", fontStyle=1, fontSize=round(12 * k, 1),
                         fillColor="#DAE8FC", strokeColor="#000000", html=1),
             geometry=Geometry(0, 0, table_w, table_h)))
     else:
         cells.append(Cell(
-            id=head_id, parent=group_id, value=ref,
+            id=head_id, parent=group_id, value=header,
             style=style("swimlane", startSize=head_h, container=1, collapsible=0,
                         fontStyle=1, fontSize=round(12 * k, 1), fillColor="#DAE8FC", swimlaneFillColor="#FFFFFF",
                         strokeColor="#000000", html=1, childLayout=None, connectable=0,

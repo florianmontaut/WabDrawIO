@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from .drawio.board import BoardDrawing, draw_board_detailed, draw_board_simplified
-from .drawio.connector import FONT
+from .drawio.connector import FONT, draw_connector
 from .drawio.folio import FOLIO_LAYER, FolioGeometry, apply_folios, folio_geometry_of, needed_scale
 from .drawio.layout import KIND_PREFIX, Placement, find_spot, pages_of_kind, place
 from .drawio.folio import Rect
@@ -73,12 +73,20 @@ def _items(lib: Library, project: Project, display: DisplaySettings, render: str
         k = inst.connector_scale or display.connector_scale
         declared_inst = inst.instance in declared
         present = _present_ids(pages or [])
-        det = draw_board_detailed(lib, board, inst.instance, render=render, lang=lang, k=k)
+        det = draw_board_detailed(lib, board, inst.instance, render=render, lang=lang, k=k, aliases=project.aliases)
         syn = draw_board_simplified(board, inst.instance, lang=lang)
         if board.connectors and (declared_inst or det.root_id in present):
             items.append(Item(f"{inst.instance} ({inst.board})", det, "wiring", k))
         if declared_inst or syn.root_id in present:
             items.append(Item(f"{inst.instance} ({inst.board}) synoptique", syn, "synoptic"))
+    for conn in project.connectors:
+        ctype = lib.connector_types.get(conn.type)
+        if ctype is None:
+            warnings.append(f"connecteur externe {conn.ref} : type {conn.type} inconnu")
+            continue
+        items.append(Item(f"connecteur {conn.ref}",
+                          draw_connector("", conn, ctype, render=render, k=display.connector_scale, external=True),
+                          "wiring", display.connector_scale))
     for term in project.terminals:
         if term.page in ("wiring", "both"):
             items.append(Item(f"borne {term.id}", draw_terminal(term), "wiring"))

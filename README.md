@@ -154,6 +154,25 @@ python -m wabdrawio plan --project local_data/projects/ami.yaml --format A0
 - Réorganiser rassemble les cartes : un fil à renvois de folio dont les deux
   broches se retrouvent sur le même folio redevient un fil direct.
 
+### Révisions, connecteurs externes, import de fils (J4)
+
+Guide complet et protocole du pilote : [docs/guide_utilisateur.md](docs/guide_utilisateur.md).
+Modèle de projet commenté : [library/projects/exemple.yaml](library/projects/exemple.yaml).
+
+```powershell
+python -m wabdrawio revision --project P.yaml [--desc "…"]          # instantané + cartouche + différentiel
+python -m wabdrawio diff ancien.drawio nouveau.drawio -o diff.xlsx
+python -m wabdrawio import-wires fils.xlsx --project P.yaml          # colonnes de l'export : N°, De, Vers…
+```
+
+- **Révisions** : archivées dans `revisions/`, ajoutées au cartouche après celles
+  du projet ; différentiel (cartes, broches, fils, décisions DRC) en Excel.
+- **Connecteurs externes** (`connectors` du projet, ex. J3 D-SUB9) : broches
+  « J3/1 », contrôlées comme celles d'une carte. **Alias** (`aliases`) : repère
+  client d'un connecteur de carte, affiché en rouge (« LV-P1 / J1 »).
+- **Nappe 1:1** entre connecteurs de tailles différentes : tolérée si les
+  broches sans vis-à-vis sont NC / REMOVED.
+
 ## Organisation
 
 | Dossier | Contenu |
@@ -163,7 +182,8 @@ python -m wabdrawio plan --project local_data/projects/ami.yaml --format A0
 | `wabdrawio/drc.py` | Contrôles du plan et calque DRC |
 | `wabdrawio/plan.py`, `pdf.py`, `settings.py` | Construction / régénération d'un plan (format, échelle), export PDF, réglages du plan |
 | `wabdrawio/exports.py`, `xlsx.py` | Liste des fils, nomenclature (Excel, sans dépendance) |
-| `wabdrawio/importers.py` | Import de brochages CSV / Excel |
+| `wabdrawio/importers.py`, `wire_import.py` | Import de brochages et de listes de fils (CSV / Excel) |
+| `wabdrawio/revisions.py`, `decisions.py` | Révisions et différentiel ; décisions du DRC |
 | `wabdrawio/app/` | Serveur local 127.0.0.1 + page hôte draw.io embarqué + fenêtre Qt |
 | `library/` | Types de connecteurs génériques, carte fictive, catégories par défaut (versionnés) |
 | `local_data/` | Cartes, projets et plans réels (non versionnés) |

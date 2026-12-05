@@ -1,0 +1,141 @@
+# WABdrawio – Guide utilisateur
+
+WABdrawio produit les **plans de câblage** et **synoptiques** des équipements à
+partir d'une bibliothèque de cartes. On décrit chaque carte une seule fois ;
+l'outil la dessine, on trace les fils dans draw.io, l'outil les numérote, les
+contrôle, les route et produit le PDF et la liste des fils.
+
+> Les plans, schémas et la base des connecteurs sont **confidentiels** : ils
+> restent dans `local_data/` et `docs/examples/`, jamais versionnés ni envoyés.
+
+## 1. Lancer l'application
+
+**Depuis VS Code** : ouvrir le dossier du dépôt, interpréteur Python 3.11
+(Ctrl+Maj+P > « Python: Select Interpreter »), onglet « Exécuter et déboguer »
+(Ctrl+Maj+D), configuration « WABdrawio : application (projet AMI) », **F5**.
+
+**Depuis un terminal**, dans le dossier du dépôt :
+
+```powershell
+python -m wabdrawio.app --project local_data/projects/<projet>.yaml
+```
+
+La fenêtre réunit à gauche les commandes, au centre draw.io, en bas le contrôle
+(DRC) et la liste des fils. Tout est enregistré automatiquement dans le plan.
+
+## 2. Les notions
+
+| Notion | Où | Contenu |
+| --- | --- | --- |
+| Type de connecteur | `library/connectors/*.yaml` | famille (HE10, D3000…), nombre de points, numérotation |
+| Carte | `local_data/boards/<n°>.yaml` | connecteurs et broches (noms du schéma) |
+| Projet | `local_data/projects/<projet>.yaml` | cartes montées, bornes, connecteurs externes, catégories de fils, cartouche, mise en page (modèle commenté : `library/projects/exemple.yaml`) |
+| Plan | fichier `.drawio` du projet | folios de câblage et de synoptique, fils tracés, décisions DRC, révisions |
+
+Le **dessin fait foi** pour les fils : on les trace dans draw.io.
+
+## 3. Déroulé d'un plan
+
+1. **Cartes** : saisir ou importer les brochages (`python -m wabdrawio import export_cao.csv --board <n°> …`).
+2. **Projet** : copier `library/projects/exemple.yaml`, lister les cartes (instances), bornes, connecteurs externes.
+3. **Régénérer le plan** : l'outil pose les cartes, choisit le format (un seul folio si possible, police ≥ 7 pt) et dessine cadre et cartouche.
+4. **Disposer** les cartes et connecteurs à la main ; régler au besoin **Affichage** (format, taille des connecteurs, marge des fils) puis **Appliquer**.
+5. **Tracer les fils** : depuis une broche (le numéro) vers une autre. Pour une catégorie précise, glisser le modèle de fil depuis la section « Fils » de la barre de formes. Une **nappe 1:1** se trace de broche 1 à broche 1. Un fil qui change de folio : deux moitiés terminées par des **renvois de folio** de même libellé.
+6. **Numéroter** : numéros par catégorie, renvois « 67 - LV-P3/A6 » aux deux bouts.
+7. **Router les fils** : contournement des connecteurs ; « Router après déplacement » le refait quand on déplace un connecteur.
+8. **Contrôler** et traiter chaque erreur (§ 4).
+9. **Nouvelle révision**, puis **PDF câblage / PDF synoptique** et **Exporter** (liste des fils Excel).
+
+## 4. Contrôles (DRC) et décisions
+
+Un clic sur une erreur ou sur un fil de la liste **localise** l'élément dans le
+plan (folio, sélection, zoom). Pour chaque erreur :
+
+| Action | Quand | Effet |
+| --- | --- | --- |
+| Retenir « X » | deux noms différents aux bouts d'un fil | X affiché en italique sur la broche concernée |
+| Dérogation | écart accepté | surlignage gris ; justification facultative, mais **une dérogation non justifiée reste signalée** et figure en rouge sur le PDF |
+| Ignorer | à traiter plus tard | surlignage orange |
+| Rétablir | annuler une décision | l'erreur redevient à traiter |
+
+Rouge = erreur à traiter. Le calque DRC n'est pas imprimé ; l'encadré
+« Dérogations » l'est.
+
+## 5. Révisions
+
+**Nouvelle révision** archive le plan dans `revisions/`, ajoute la révision au
+cartouche (lettre suivante, sans I ni O) et produit le classeur des différences
+avec la révision précédente. Sans description, le résumé des modifications est
+utilisé. **Comparer** montre les différences depuis la dernière révision.
+
+## 6. Reprendre une liste de fils
+
+**Importer…** (ou `python -m wabdrawio import-wires fils.xlsx --project …`) lit
+un Excel / CSV aux colonnes de l'export : `N°, De, Vers, Catégorie, Signal
+retenu`. Les broches doivent être posées dans le plan ; les numéros déjà
+présents sont ignorés ; les fils entre folios reçoivent des renvois.
+
+## 7. Ligne de commande (rappel)
+
+```powershell
+python -m wabdrawio check                                  # bibliothèque
+python -m wabdrawio plan     --project P.yaml [--relayout] [--format A0] [--connector-scale 0.8]
+python -m wabdrawio number   --project P.yaml
+python -m wabdrawio drc      --project P.yaml --layer
+python -m wabdrawio revision --project P.yaml [--desc "…"]
+python -m wabdrawio diff ancien.drawio nouveau.drawio -o diff.xlsx
+python -m wabdrawio pdf      --project P.yaml --document wiring
+python -m wabdrawio export   --project P.yaml -o fils.xlsx
+```
+
+## 8. En cas de souci
+
+| Symptôme | Cause probable | Remède |
+| --- | --- | --- |
+| Page draw.io blanche dans la fenêtre | protection Chromium sous le Python du Microsoft Store | déjà contournée ; sinon lancer avec `--browser` |
+| Une décision « disparaît » | ancienne version : sauvegarde tardive de draw.io | corrigé ; relancer l'application |
+| Fil « non accroché » | extrémité lâchée hors du numéro de broche | rattacher l'extrémité sur le numéro |
+| Fil « rattaché à une broche d'un autre folio » | carte déplacée de folio | retracer avec deux moitiés et des renvois |
+| Caractères trop petits (avertissement) | trop de cartes pour le format | réduire la taille des connecteurs ou autoriser un format plus grand |
+
+---
+
+# Protocole du pilote (jalon J4)
+
+**Objectif** : décider du déploiement en comparant WABdrawio à AutoSketch sur un
+projet réel, avec 1 à 2 dessinateurs.
+
+## Déroulé
+
+1. **Choix du projet** : un petit équipement réel, nouveau ou en révision, de 5 à 10 cartes.
+2. **Préparation** (référent) : cartes absentes de la bibliothèque saisies ou importées, projet YAML créé.
+3. **Réalisation** par le dessinateur, en notant le temps passé par étape (tableau ci-dessous).
+4. **Relecture** du PDF par une seconde personne, comme pour un plan AutoSketch.
+5. **Retour d'expérience** : 30 minutes, à partir du questionnaire.
+
+## Relevé des temps
+
+| Étape | WABdrawio (h) | AutoSketch, estimation ou historique (h) | Remarques |
+| --- | --- | --- | --- |
+| Saisie / import des cartes manquantes | | | |
+| Mise en place du plan (cartes, folios, cartouche) | | | |
+| Tracé des fils | | | |
+| Numérotation, renvois, routage | | | |
+| Contrôles et corrections | | | |
+| Révision suivante (une modification type) | | | |
+| **Total** | | | |
+
+## Questionnaire
+
+1. Le plan PDF est-il lisible et exploitable au labo sans PC ?
+2. Les tables de connecteurs ont-elles la bonne taille et la bonne forme ?
+3. Le tracé et le routage des fils sont-ils plus rapides qu'avec AutoSketch ?
+4. Les erreurs remontées par le DRC étaient-elles justes ? En a-t-il manqué ?
+5. Qu'est-ce qui a manqué ou gêné ? (3 points maximum)
+6. Recommanderiez-vous l'outil pour le prochain projet ? (oui / oui avec réserves / non)
+
+## Critères de décision
+
+- **Déploiement** si le temps total est inférieur ou égal à celui d'AutoSketch dès le premier projet, et inférieur sur la révision suivante.
+- **Déploiement avec réserves** si les écarts restants sont listés et planifiés au jalon J5.
+- **Arrêt / réorientation** si le plan imprimé n'est pas jugé exploitable par les dessinateurs.

@@ -32,6 +32,7 @@ from .drawio.folio import clear_layer
 from .drawio.reader import CellInfo, abs_rect, index_cells
 from .drawio.wires import (PairingIssue, PlanWire, category_of, conn_of, is_wiring_page, logical_wires,
                            pin_ids, plan_wires, split_pin)
+from .library import EXTERNAL_BOARD, with_externals
 from .model import Library, Pin, PinKind, Project
 
 DRC_LAYER = "wab:layer:drc"
@@ -90,6 +91,7 @@ def index_plan(pages: list) -> PlanIndex:
         if is_wiring_page(name):
             halves += plan_wires(name, cells, everywhere)
     idx.wires, idx.pairing = logical_wires(halves)
+    idx.instances.setdefault("", EXTERNAL_BOARD)   # connecteurs externes (broches « J3/1 »)
     return idx
 
 
@@ -112,6 +114,7 @@ def signal_name(lib: Library, project: Project, idx: PlanIndex, pin_ref: str) ->
 
 
 def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
+    lib = with_externals(lib, project)
     idx = index_plan(pages)
     issues: list[Issue] = [Issue("E", "bibliotheque", f"Bibliothèque : {e}") for e in lib.check()]
 
@@ -210,14 +213,19 @@ def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: Pl
     ca, cb = (ba.connector(ra) if ba else None), (bb.connector(rb) if bb else None)
     if not ca or not cb:
         return []
-    if len(ca.pins) != len(cb.pins):
-        return [Issue("E", "nappe_incompatible", f"{tag} : {conn_of(w.a)} ({len(ca.pins)} br.) et "
-                      f"{conn_of(w.b)} ({len(cb.pins)} br.) n'ont pas le même nombre de broches", w.page, w.id, [w.a, w.b])]
+    # broches sans vis-à-vis (ex. HE10 10 points sertie sur une D-SUB9) : tolérées si NC / REMOVED
+    dangling = [f"{conn_of(w.a)}/{p.n}" for p in ca.pins if cb.pin(p.n) is None and p.kind not in (PinKind.NC, PinKind.REMOVED)]
+    dangling += [f"{conn_of(w.b)}/{q.n}" for q in cb.pins if ca.pin(q.n) is None and q.kind not in (PinKind.NC, PinKind.REMOVED)]
+    if dangling:
+        return [Issue("E", "nappe_incompatible", f"{tag} : broche(s) sans vis-à-vis sur la nappe : {', '.join(dangling)}",
+                      w.page, w.id, dangling)]
     if w.signal and w.signal != "*":
         return []
     diffs, pins = [], []
     for p in ca.sorted_pins():
         q = cb.pin(p.n)
+        if q is None:
+            continue
         ref_a, ref_b = f"{conn_of(w.a)}/{p.n}", f"{conn_of(w.b)}/{p.n}"
         sa = project.signals.get(ref_a, p.name)
         sb = project.signals.get(ref_b, q.name if q else None)

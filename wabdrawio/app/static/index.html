@@ -62,6 +62,11 @@
       <button id="btn-pdf-s" title="Folios de synoptique en PDF">PDF synoptique</button>
     </div>
     <div id="files"></div>
+    <h2>Révisions</h2>
+    <div class="row">
+      <button id="btn-rev" title="Archive le plan dans revisions/, ajoute la révision au cartouche, produit le différentiel avec la précédente">Nouvelle révision</button>
+      <button id="btn-diff" title="Différences entre le plan actuel et la dernière révision archivée">Comparer</button>
+    </div>
     <h2>Affichage</h2>
     <div class="row">Format
       <select id="fmt" title="Automatique : plus petit format où tout l'équipement tient sur un folio, police minimale respectée">
@@ -86,6 +91,8 @@
     </div>
     <div class="row">
       <button id="btn-route" title="Route tous les fils en contournant les connecteurs (zone d'exclusion)">Router les fils</button>
+      <button id="btn-import" title="Importe une liste de fils (Excel / CSV : N°, De, Vers, Catégorie, Signal retenu)">Importer…</button>
+      <input type="file" id="file-import" accept=".xlsx,.csv" style="display:none">
     </div>
     <div class="row"><label><input type="checkbox" id="autoroute"> Router après déplacement</label></div>
     <div class="cats" id="cats"></div>
@@ -288,6 +295,36 @@ $('btn-number').addEventListener('click', () => action('/api/number', null, r =>
   if (r.exhausted.length) msg += `\nPlus de numéro libre : ${r.exhausted.join(', ')}`;
   status(msg, r.exhausted.length ? 'err' : '');
 }));
+$('btn-rev').addEventListener('click', () => {
+  const desc = window.prompt('Description de la révision (vide : résumé automatique des modifications) :', '');
+  if (desc === null) return;
+  action('/api/revision', {description: desc}, r => {
+    status(`Révision ${r.revision.rev} : ${r.revision.description}`);
+    produced(`Révision ${r.revision.rev}`, r.snapshot);
+    if (r.diff_file) produced(`Différences → ${r.revision.rev}`, r.diff_file);
+  });
+});
+$('btn-diff').addEventListener('click', async () => {
+  try {
+    const r = await api('/api/diff-prev', {xml: lastXml});
+    status(`Depuis ${r.against} : ${r.summary}`);
+    produced('Différences', r.path);
+  } catch (e) { status(e.message, 'err'); }
+});
+$('btn-import').addEventListener('click', () => $('file-import').click());
+$('file-import').addEventListener('change', async () => {
+  const f = $('file-import').files[0];
+  if (!f) return;
+  const buf = new Uint8Array(await f.arrayBuffer());
+  let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  $('file-import').value = '';
+  action('/api/import-wires', {filename: f.name, content: btoa(bin)}, r => {
+    let msg = `${r.added.length} fil(s) importé(s), ${r.skipped.length} déjà présent(s)`;
+    if (r.import_errors.length) msg += `
+${r.import_errors.length} erreur(s) : ` + r.import_errors.slice(0, 5).join(' ; ');
+    status(msg, r.import_errors.length ? 'warn' : '');
+  });
+});
 $('btn-route').addEventListener('click', () => action('/api/route', null, r =>
   status(`${r.routed} fil(s) routés` + (r.failed.length ? ` — ${r.failed.length} sans trajet possible` : ''), r.failed.length ? 'warn' : '')));
 $('btn-display').addEventListener('click', () => {

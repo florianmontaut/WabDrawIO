@@ -36,7 +36,10 @@ from ..drawio.wires import category_of, number_wires, set_wire_signal
 from ..drc import index_plan, run_drc, signal_name, write_derogation_box, write_drc_layer
 from ..decisions import apply_signal_labels, set_waiver
 from ..exports import export_wiring
-from ..library import load_library, load_project
+from ..drawio.folio import apply_folios, folio_geometry_of
+from ..revisions import archive, diff_plans, export_diff, new_revision, previous_snapshot
+from ..wire_import import import_wires_file
+from ..library import load_library, load_project, with_externals
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).resolve().parent / "static"
@@ -123,7 +126,8 @@ class AppState:
         """Résultat du DRC + liste des fils relus, pour le panneau du bas.
         Chaque erreur et chaque fil portent `locate` : folio et cellules à sélectionner."""
         pages = pages or read_models(self.plan)
-        lib, project = self.library(), self.project()
+        project = self.project()
+        lib = with_externals(self.library(), project)
         issues = run_drc(pages, lib, project)
         idx = index_plan(pages)
         loc = _Locator(pages, idx)
@@ -330,7 +334,8 @@ def make_handler(state: AppState):
                         return self._json(out)
                     if p == "/api/open":  # ouvre un fichier produit (PDF, Excel) avec l'application du poste
                         target = Path(data["path"]).resolve()
-                        if target.parent != state.plan.resolve().parent or target.suffix.lower() not in (".pdf", ".xlsx"):
+                        allowed = {state.plan.resolve().parent, (state.plan.resolve().parent / "revisions")}
+                        if target.parent not in allowed or target.suffix.lower() not in (".pdf", ".xlsx", ".drawio"):
                             raise PermissionError("seuls les PDF / Excel produits à côté du plan peuvent être ouverts")
                         os.startfile(str(target))  # noqa: S606 - action locale déclenchée par l'utilisateur
                         return self._json({"opened": str(target)})
@@ -346,6 +351,51 @@ def make_handler(state: AppState):
                         return self._json(out)
                     if p == "/api/check":
                         return self._json(state.with_layer(read_models(state.plan)))
+                    # ---- J4 : révisions, différentiel, import de fils
+                    if p == "/api/revision":
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        project = state.project()
+                        pages, res = new_revision(state.plan, project, data.get("rev") or None,
+                                                  data.get("description", ""), data.get("author", ""))
+                        g = folio_geometry_of(pages[0][1])
+                        apply_folios(pages, project, g.s, g.fmt)
+                        out = state.with_layer(pages)
+                        archive(state.plan, res)
+                        out.update({"revision": res.revision.model_dump(), "snapshot": str(res.snapshot),
+                                    "diff_file": str(res.diff_file) if res.diff_file else None,
+                                    "summary": res.diff.summary() if res.diff else None})
+                        return self._json(out)
+                    if p == "/api/diff-prev":
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        prev = previous_snapshot(state.plan)
+                        if prev is None:
+                            raise FileNotFoundError("aucune révision archivée : créer d'abord une révision")
+                        d = diff_plans(read_models(prev), read_models(state.plan), state.project())
+                        target = state.plan.with_name(state.plan.stem + "_diff.xlsx")
+                        export_diff(target, d, f"{prev.stem} -> plan actuel")
+                        return self._json({"summary": d.summary(), "path": str(target), "against": prev.name,
+                                           "changes": [c.__dict__ for c in d.changes[:200]]})
+                    if p == "/api/import-wires":
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        suffix = Path(data.get("filename", "fils.xlsx")).suffix.lower()
+                        if suffix not in (".xlsx", ".csv", ".txt"):
+                            raise ValueError("fichier attendu : .xlsx ou .csv")
+                        import base64, tempfile
+                        with tempfile.TemporaryDirectory() as tmp:
+                            src = Path(tmp) / ("fils" + suffix)
+                            src.write_bytes(base64.b64decode(data["content"]))
+                            pages = read_models(state.plan)
+                            project = state.project()
+                            rep = import_wires_file(pages, str(src), project)
+                        if rep.added:
+                            number_wires(pages, project)
+                            route_pages(pages, effective_display(project, state.plan).route_clearance)
+                        out = state.with_layer(pages)
+                        out.update({"added": rep.added, "skipped": rep.skipped, "import_errors": rep.errors})
+                        return self._json(out)
                     if p == "/api/waive":  # dérogation / ignorer / rétablir une erreur du DRC
                         if data.get("xml"):
                             state.save(data["xml"])
