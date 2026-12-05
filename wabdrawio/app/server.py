@@ -15,6 +15,7 @@ import json
 import xml.etree.ElementTree as ET
 import mimetypes
 import os
+import secrets
 import socket
 import sys
 import threading
@@ -41,6 +42,7 @@ from ..revisions import (archive, diff_plans, export_diff, list_snapshots, new_r
                          previous_snapshot, resolve_version)
 from ..wire_import import import_wires_file
 from ..library import load_library, load_project, with_externals
+from ..project_store import project_for
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).resolve().parent / "static"
@@ -103,6 +105,7 @@ class AppState:
         self.plan = plan
         self.roots = roots
         self.project_path = project
+        self.token: str | None = None      # jeton de session (fenêtre), None : pas de contrôle
         self.lock = threading.Lock()
         if not plan.exists():
             plan.parent.mkdir(parents=True, exist_ok=True)
@@ -111,11 +114,17 @@ class AppState:
                             encoding="utf-8")
 
     def library(self):
-        extra = self.project().libraries if self.project_path else []
+        extra = self.project().libraries
         return load_library([ROOT / r for r in self.roots] + [Path(x) for x in extra])
 
     def project(self):
-        return load_project(self.project_path)
+        """YAML donné au lancement, sinon projet enregistré dans le plan, sinon projet par défaut."""
+        return project_for(self.plan, self.project_path)
+
+    def open(self, plan: Path, project: Path | None = None) -> None:
+        """Change de plan (fenêtre : Ouvrir, Nouveau, Récents)."""
+        with self.lock:
+            self.plan, self.project_path = Path(plan), project
 
     def save(self, xml: str) -> None:
         pages = read_models(xml)  # valide et normalise (décompresse si besoin)
@@ -170,9 +179,11 @@ def make_handler(state: AppState):
 
         # -------------------------------------------------- utilitaires
         def _send(self, body: bytes, ctype: str, status=HTTPStatus.OK, cache: bool = False,
-                  gzipped: bool = False):
+                  gzipped: bool = False, headers: dict | None = None):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "max-age=86400" if cache else "no-store")
             if gzipped:
@@ -205,6 +216,15 @@ def make_handler(state: AppState):
                 return self._send(_gzip_cached(path), ctype, cache=True, gzipped=True)
             self._send(path.read_bytes(), ctype, cache=vendor)
 
+        def _authorized(self) -> bool:
+            """Jeton de session (fenêtre de l'application) : les autres processus du poste
+            n'accèdent pas au plan par l'API. Sans jeton (serveur seul, tests) : ouvert."""
+            if not state.token:
+                return True
+            cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";")
+                           if "=" in part)
+            return secrets.compare_digest(cookies.get("wab_token", ""), state.token)
+
         def _body(self) -> dict:
             n = int(self.headers.get("Content-Length", 0))
             return json.loads(self.rfile.read(n) or b"{}")
@@ -214,7 +234,14 @@ def make_handler(state: AppState):
             url = urlparse(self.path)
             p = unquote(url.path)
             if p in ("/", "/index.html"):
+                given = dict(x.split("=", 1) for x in url.query.split("&") if "=" in x).get("t", "")
+                if state.token and secrets.compare_digest(given, state.token):
+                    html = (STATIC / "index.html").read_bytes()
+                    return self._send(html, "text/html; charset=utf-8", headers={
+                        "Set-Cookie": f"wab_token={state.token}; Path=/; HttpOnly; SameSite=Strict"})
                 return self._file(STATIC, "index.html")
+            if p.startswith("/api/") and not self._authorized():
+                return self._send(b"forbidden", "text/plain", HTTPStatus.FORBIDDEN)
             if p.startswith("/static/"):
                 return self._file(STATIC, p[len("/static/"):])
             if p.startswith("/drawio/"):
@@ -249,6 +276,8 @@ def make_handler(state: AppState):
 
         def do_POST(self):
             p = urlparse(self.path).path
+            if not self._authorized():
+                return self._send(b"forbidden", "text/plain", HTTPStatus.FORBIDDEN)
             try:
                 data = self._body()
                 with state.lock:
@@ -462,13 +491,18 @@ class LocalServer(ThreadingHTTPServer):
 
 
 def serve(plan: Path | None, port: int = 8765, roots=None, open_browser: bool = False,
-          project: Path | None = None):
+          project: Path | None = None, token: bool = False):
+    """token=True : l'API exige le jeton de session, transmis par l'URL renvoyée (« ?t=… »)
+    puis gardé en cookie. httpd.state donne accès à l'état (changement de plan)."""
     if plan is None:
         pr = load_project(project)
         plan = Path(pr.plan) if pr.plan else Path("out/plan.drawio")
     state = AppState(plan, roots or ["library", "local_data"], project)
+    if token:
+        state.token = secrets.token_urlsafe(24)
     httpd = LocalServer(("127.0.0.1", port), make_handler(state))
-    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+    httpd.state = state
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/" + (f"?t={state.token}" if token else "")
     if open_browser:
         webbrowser.open(url)
     return httpd, url

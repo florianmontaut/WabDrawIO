@@ -7,3 +7,6 @@
 #05/12/2026: DRC - noms retenus affichés sur les broches, dérogation (gris) / ignorer (orange) / rétablir, sauvegardes automatiques en retard de draw.io ignorées.
 #05/12/2026: dérogations non justifiées visibles (avertissement + encadré imprimé sur le folio).
 #05/12/2026: J4 - révisions (instantané, cartouche, différentiel), connecteurs externes et alias, import de listes de fils, nappe tolérante aux broches NC, guide utilisateur et protocole du pilote.
+#05/12/2026: J4 (retours) - connecteurs déplaçables (bornés à leur carte), taille sans perte des positions, différentiel du dessin et choix des versions, routage des connecteurs réduits.
+#06/12/2026: J5 - HVAC / AGTU : raccords pneumatiques et hydrauliques, tubes, borniers et pontets, repérage d'armoire, DRC et nomenclature des raccords, exemple HVAC.
+#06/12/2026: J6 - diffusion : fenêtre qtsocle (Nouveau / Ouvrir / Récents / Propriétés / bibliothèque), projet porté par le plan, jeton du serveur local, exécutable en dossier (build_exe.bat).

@@ -10,6 +10,13 @@ contrôle, les route et produit le PDF et la liste des fils.
 
 ## 1. Lancer l'application
 
+**Exécutable** (poste sans Python) : `WABdrawio.exe`, dans le dossier livré
+(`dist\WABdrawio`, à copier tel quel). Au premier lancement, l'accueil propose
+de créer un plan, d'en ouvrir un, ou d'ouvrir un plan d'essai ; ensuite, le
+dernier plan est rouvert. Réglages, journal des erreurs et bibliothèque par
+défaut : `%APPDATA%\WABdrawio`. Construire l'exécutable : `build_exe.bat`
+(PyInstaller, qtsocle ; draw.io extrait au préalable dans `vendor\drawio`).
+
 **Depuis VS Code** : ouvrir le dossier du dépôt, interpréteur Python 3.11
 (Ctrl+Maj+P > « Python: Select Interpreter »), onglet « Exécuter et déboguer »
 (Ctrl+Maj+D), configuration « WABdrawio : application (projet AMI) », **F5**.
@@ -22,6 +29,22 @@ python -m wabdrawio.app --project local_data/projects/<projet>.yaml
 
 La fenêtre réunit à gauche les commandes, au centre draw.io, en bas le contrôle
 (DRC) et la liste des fils. Tout est enregistré automatiquement dans le plan.
+
+### Menus de la fenêtre
+
+| Menu | Commande | Effet |
+| --- | --- | --- |
+| Fichier | Nouveau plan… | gabarit (vierge, exemples, gabarits du service), n° de plan, titres, dessinateur, fichier : le plan est créé avec ses folios et son cartouche (révision A) |
+| Fichier | Ouvrir…, Plans récents | ouvre un plan .drawio |
+| Fichier | Propriétés du projet… | cartouche du plan (n°, titres, dessinateur, vérificateur, approbateur, société) |
+| Bibliothèque | Dossier de la bibliothèque… | choisit le dossier des connecteurs, cartes et gabarits (local par défaut, réseau plus tard) |
+| Aide | Guide utilisateur, À propos | ce guide ; version et dossiers utilisés |
+
+Le **plan porte son projet** (cartouche, catégories de fils, emplacements,
+borniers…) : un seul fichier .drawio à transmettre. Un projet YAML reste
+possible (`--project`) ; il est alors prioritaire et recopié dans le plan à
+chaque régénération. Les **gabarits** de « Nouveau plan » sont les projets YAML
+du dossier `projects` de chaque bibliothèque.
 
 ## 2. Les notions
 

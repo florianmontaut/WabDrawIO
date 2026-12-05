@@ -7,6 +7,11 @@ local_data/
 out/
 vendor/
 
+# Exécutable (build_exe.bat)
+dist/
+build/
+*.spec
+
 # Python
 __pycache__/
 *.pyc

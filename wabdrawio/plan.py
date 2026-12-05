@@ -264,6 +264,10 @@ def finish(pages: list, project: Project, scale: float, fmt: str = "A3") -> None
     pages[:] = wiring + synoptic + others
     apply_folios(pages, project, scale, fmt)
     apply_signal_labels(pages, project.signals)   # noms retenus sur les broches régénérées
+    # le plan porte son projet (un seul fichier à transmettre) ; les cartes posées sont dans le dessin
+    from .project_store import store_project
+    if pages:
+        store_project(pages, project.model_copy(update={"instances": []}))
 
 
 def plan_scale(pages: list, lib: Library, project: Project, render: str = "ports") -> float:
