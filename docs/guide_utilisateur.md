@@ -10,6 +10,13 @@ contrôle, les route et produit le PDF et la liste des fils.
 
 ## 1. Lancer l'application
 
+**Exécutable** (poste sans Python) : `WABdrawio.exe`, dans le dossier livré
+(`dist\WABdrawio`, à copier tel quel). Au premier lancement, l'accueil propose
+de créer un plan, d'en ouvrir un, ou d'ouvrir un plan d'essai ; ensuite, le
+dernier plan est rouvert. Réglages, journal des erreurs et bibliothèque par
+défaut : `%APPDATA%\WABdrawio`. Construire l'exécutable : `build_exe.bat`
+(PyInstaller, qtsocle ; draw.io extrait au préalable dans `vendor\drawio`).
+
 **Depuis VS Code** : ouvrir le dossier du dépôt, interpréteur Python 3.11
 (Ctrl+Maj+P > « Python: Select Interpreter »), onglet « Exécuter et déboguer »
 (Ctrl+Maj+D), configuration « WABdrawio : application (projet AMI) », **F5**.
@@ -22,6 +29,22 @@ python -m wabdrawio.app --project local_data/projects/<projet>.yaml
 
 La fenêtre réunit à gauche les commandes, au centre draw.io, en bas le contrôle
 (DRC) et la liste des fils. Tout est enregistré automatiquement dans le plan.
+
+### Menus de la fenêtre
+
+| Menu | Commande | Effet |
+| --- | --- | --- |
+| Fichier | Nouveau plan… | gabarit (vierge, exemples, gabarits du service), n° de plan, titres, dessinateur, fichier : le plan est créé avec ses folios et son cartouche (révision A) |
+| Fichier | Ouvrir…, Plans récents | ouvre un plan .drawio |
+| Fichier | Propriétés du projet… | cartouche du plan (n°, titres, dessinateur, vérificateur, approbateur, société) |
+| Bibliothèque | Dossier de la bibliothèque… | choisit le dossier des connecteurs, cartes et gabarits (local par défaut, réseau plus tard) |
+| Aide | Guide utilisateur, À propos | ce guide ; version et dossiers utilisés |
+
+Le **plan porte son projet** (cartouche, catégories de fils, emplacements,
+borniers…) : un seul fichier .drawio à transmettre. Un projet YAML reste
+possible (`--project`) ; il est alors prioritaire et recopié dans le plan à
+chaque régénération. Les **gabarits** de « Nouveau plan » sont les projets YAML
+du dossier `projects` de chaque bibliothèque.
 
 ## 2. Les notions
 
@@ -79,7 +102,33 @@ un Excel / CSV aux colonnes de l'export : `N°, De, Vers, Catégorie, Signal
 retenu`. Les broches doivent être posées dans le plan ; les numéros déjà
 présents sont ignorés ; les fils entre folios reçoivent des renvois.
 
-## 7. Ligne de commande (rappel)
+## 7. HVAC / AGTU : raccords fluides, borniers, emplacements
+
+Exemple complet (équipements fictifs) : `library/projects/exemple_hvac.yaml`,
+bibliothèque `library/domains/hvac/`.
+
+```powershell
+python -m wabdrawio.app --project library/projects/exemple_hvac.yaml
+```
+
+| Besoin | Où | Comment |
+| --- | --- | --- |
+| Raccord pneumatique / hydraulique | type de connecteur | `domain: pneumatic` ou `hydraulic`, `thread` (G1/4, M5, NPT1/4…), `sealing` (joint torique, cône 24°, PTFE…), `diameter` (Ø extérieur du tube, mm). Un orifice peut surcharger ces valeurs (`pins: [{n: "1", name: P, thread: G1/4, diameter: 8}]`). |
+| Tube | catégorie de liaison | `kind: tube`, `domain`, `diameter`, `material`, plage de numéros propre ; dans un projet, `categories_extra` ajoute des catégories à celles héritées. |
+| Bornier | projet, `terminal_blocks` | bornes « X10/1 » ; côté armoire à gauche, côté terrain à droite ; `bridges: ["2-3"]` pour les pontets. |
+| Emplacement (IEC 81346) | projet, `locations` puis `location` sur une carte, un connecteur externe, une borne ou un bornier | « +A1 » affiché en violet devant le titre ; colonnes « Emplacement de / vers » dans la liste des fils. |
+| Bibliothèque d'un domaine | projet, `libraries` | dossiers de bibliothèque supplémentaires, relatifs au fichier du projet. |
+
+Le DRC contrôle en plus : liaison entre domaines différents (fil sur un
+orifice, tube hydraulique sur un raccord pneumatique), Ø du tube différent du
+raccord, raccord sans filetage ou sans Ø, étanchéité incohérente avec le
+filetage (filetage conique avec joint, G avec PTFE), fil direct entre deux
+armoires sans bornier ni connecteur. Les noms d'orifices (P, A, B…) ne sont pas
+comparés. L'export ajoute les feuilles **Raccords**, **Nomenclature
+raccords**, **Borniers** (plan de bornier : pontets, fils de chaque borne) et
+**Emplacements**.
+
+## 8. Ligne de commande (rappel)
 
 ```powershell
 python -m wabdrawio check                                  # bibliothèque
@@ -92,7 +141,7 @@ python -m wabdrawio pdf      --project P.yaml --document wiring
 python -m wabdrawio export   --project P.yaml -o fils.xlsx
 ```
 
-## 8. En cas de souci
+## 9. En cas de souci
 
 | Symptôme | Cause probable | Remède |
 | --- | --- | --- |

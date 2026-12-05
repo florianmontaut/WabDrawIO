@@ -1,0 +1,17 @@
+board_type:
+  id: HVAC-SP
+  name: {fr: Pressostat hydraulique (fictif), en: Hydraulic pressure switch (fictitious)}
+  default_prefix: SP
+  connectors:
+    - ref: H
+      type: HY_NPT14_D8
+      function: Prise de pression
+      pins_text: |
+        1 P
+    - ref: E
+      type: M12_A5
+      function: Contact
+      pins_text: |
+        1 +24V
+        3 0V
+        4 OUT

@@ -1,12 +1,14 @@
 [project]
 name = "wabdrawio"
-version = "0.1.0"
+version = "0.6.0"
 description = "Synoptiques et plans de câblage draw.io générés depuis une bibliothèque de cartes"
 requires-python = ">=3.11"
 dependencies = ["pydantic>=2", "pyyaml>=6"]
 
 [project.optional-dependencies]
-app = ["PyQt6>=6.5", "PyQt6-WebEngine>=6.5"]
+app = ["PyQt6>=6.5", "PyQt6-WebEngine>=6.5",
+       "qtsocle @ git+https://github.com/florianmontaut/qtsocle@v0.1.0"]
+build = ["pyinstaller>=6"]
 dev = ["pytest>=8"]
 
 [project.scripts]

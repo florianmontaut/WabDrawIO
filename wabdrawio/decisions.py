@@ -96,8 +96,8 @@ def apply_signal_labels(pages: list, project_signals: Optional[dict] = None) -> 
         root = model.find("root")
         cells = index_cells(model)
         for c in list(cells.values()):
-            if c.data.get("wab_type") != "pin":
-                continue
+            if c.data.get("wab_type") != "pin" or not c.id.startswith("wab:pin:"):
+                continue   # (côté droit d'une borne de bornier : pas d'étiquette propre)
             ref = c.data["wab_pin"]
             board_name = c.data.get("signal_board", "")
             name_cell = cells.get(c.id.replace("wab:pin:", "wab:pinname:", 1))

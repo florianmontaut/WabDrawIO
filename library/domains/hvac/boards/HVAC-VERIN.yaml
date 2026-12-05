@@ -1,0 +1,11 @@
+board_type:
+  id: HVAC-VERIN
+  name: {fr: Vérin double effet de registre (fictif), en: Damper cylinder (fictitious)}
+  default_prefix: V
+  connectors:
+    - ref: V
+      type: PN_INST_M5_D6
+      function: Chambres
+      pins_text: |
+        1 A
+        2 B

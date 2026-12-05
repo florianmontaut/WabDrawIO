@@ -42,7 +42,13 @@ DEFAULT_ROOTS = ["library", "local_data"]
 
 
 def _lib(args):
-    lib = load_library(args.roots or DEFAULT_ROOTS)
+    roots = list(args.roots or DEFAULT_ROOTS)
+    if getattr(args, "project", None):        # bibliothèques propres au projet
+        roots += load_project(args.project).libraries
+    elif getattr(args, "file", None) and Path(args.file).exists():
+        from .project_store import project_for
+        roots += project_for(Path(args.file)).libraries
+    lib = load_library(roots)
     errors = lib.check()
     for e in errors:
         print(f"ERREUR bibliothèque : {e}", file=sys.stderr)
@@ -115,6 +121,18 @@ def _save(path: Path, pages) -> None:
     path.write_text(to_string(mxfile(pages)), encoding="utf-8")
 
 
+def _project_and_plan(args, plan_args) -> tuple:
+    """Projet (YAML --project, sinon celui enregistré dans le plan) et chemin du plan."""
+    from .project_store import project_for
+    explicit = getattr(plan_args, "file", None) or getattr(plan_args, "output", None)
+    if getattr(args, "project", None):
+        project = load_project(args.project)
+        return project, _plan_path(plan_args, project)
+    if not explicit:
+        sys.exit("Plan non précisé (argument, ou --project avec un champ 'plan')")
+    return project_for(Path(explicit)), Path(explicit)
+
+
 def _plan_path(args, project) -> Path:
     p = getattr(args, "file", None) or getattr(args, "output", None) or project.plan
     if not p:
@@ -124,8 +142,7 @@ def _plan_path(args, project) -> Path:
 
 def cmd_plan(args) -> int:
     lib, _ = _lib(args)
-    project = load_project(args.project)
-    path = _plan_path(args, project)
+    project, path = _project_and_plan(args, args)
     pages = read_models(path) if path.exists() else []
     path.parent.mkdir(parents=True, exist_ok=True)
     if args.format or args.connector_scale:
@@ -145,8 +162,7 @@ def cmd_plan(args) -> int:
 
 
 def cmd_pdf(args) -> int:
-    project = load_project(args.project)
-    path = _plan_path(argparse.Namespace(file=args.file), project)
+    project, path = _project_and_plan(args, argparse.Namespace(file=args.file))
     suffix = {"wiring": "_cablage", "synoptic": "_synoptique"}.get(args.document or "", "")
     out = Path(args.output) if args.output else path.with_name(path.stem + suffix + ".pdf")
     # encadré des dérogations à jour avant impression
@@ -160,8 +176,7 @@ def cmd_pdf(args) -> int:
 
 
 def cmd_number(args) -> int:
-    project = load_project(args.project)
-    path = _plan_path(args, project)
+    project, path = _project_and_plan(args, args)
     pages = read_models(path)
     rep = number_wires(pages, project)
     _save(path, pages)
@@ -175,8 +190,7 @@ def cmd_number(args) -> int:
 
 def cmd_drc(args) -> int:
     lib, _ = _lib(args)
-    project = load_project(args.project)
-    path = _plan_path(args, project)
+    project, path = _project_and_plan(args, args)
     pages = read_models(path)
     issues = run_drc(pages, lib, project)
     for i in issues:
@@ -197,8 +211,7 @@ def cmd_drc(args) -> int:
 
 def cmd_export(args) -> int:
     lib, _ = _lib(args)
-    project = load_project(args.project)
-    path = _plan_path(argparse.Namespace(file=args.file), project)
+    project, path = _project_and_plan(args, argparse.Namespace(file=args.file))
     out = export_wiring(args.output, read_models(path), lib, project)
     print(f"{out} écrit")
     return 0
@@ -234,8 +247,7 @@ def cmd_import(args) -> int:
 
 # --------------------------------------------------------------------------- J4
 def cmd_revision(args) -> int:
-    project = load_project(args.project)
-    path = _plan_path(argparse.Namespace(file=args.file), project)
+    project, path = _project_and_plan(args, argparse.Namespace(file=args.file))
     pages, res = new_revision(path, project, args.rev, args.desc or "", args.author or "")
     finish_folios(pages, project)
     _save(path, pages)
@@ -260,8 +272,7 @@ def cmd_diff(args) -> int:
 
 def cmd_import_wires(args) -> int:
     lib, _ = _lib(args)
-    project = load_project(args.project)
-    path = _plan_path(argparse.Namespace(file=args.plan), project)
+    project, path = _project_and_plan(args, argparse.Namespace(file=args.plan))
     pages = read_models(path)
     rep = import_wires_file(pages, args.table, project, args.sheet)
     for line in rep.added:

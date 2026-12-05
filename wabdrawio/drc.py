@@ -9,13 +9,21 @@ Règles :
   E nappe_incompatible   nappe 1:1 entre connecteurs de tailles différentes, ou pas de broche 1 à 1
   E ecart_signal         noms différents aux deux bouts (fil ou conducteur de nappe), non tranché
   A sans_numero          fil pas encore numéroté
-  A broche_multiple      plusieurs fils sur la même broche
+  A broche_multiple      plusieurs fils sur la même broche (plus de deux sur une borne de bornier)
   E bibliotheque         erreur de la bibliothèque elle-même
   E borne_inconnue       fil vers une borne externe absente du plan
   E renvoi_orphelin      renvoi de folio sans moitié correspondante
   E renvoi_multiple      plus de deux moitiés sur le même libellé de renvoi
   E renvoi_numeros       les deux moitiés d'un fil portent des numéros différents
   E fil_inter_folio      fil rattaché à une broche d'un autre folio (à remplacer par des renvois)
+  E domaine_incompatible liaison entre domaines différents (fil électrique sur un orifice pneumatique,
+                         tube pneumatique sur un orifice hydraulique…) ou catégorie d'un autre domaine
+  E diametre_incompatible  Ø du tube (catégorie) différent du Ø du raccord
+  A raccord_incomplet    orifice raccordé sans filetage ou sans Ø (nomenclature des raccords incomplète)
+  A etancheite           étanchéité incohérente avec le filetage (filetage conique avec joint,
+                         filetage cylindrique G avec PTFE / pâte)
+  A liaison_inter_armoire  fil direct entre cartes de deux emplacements différents, sans bornier
+                         ni connecteur de traversée
 
 Un écart de signal est tranché en renseignant `wab_signal` sur le fil (un des
 deux noms, ou « * » pour accepter l'écart). Les broches en cause sont
@@ -33,7 +41,9 @@ from .drawio.reader import CellInfo, abs_rect, index_cells
 from .drawio.wires import (PairingIssue, PlanWire, category_of, conn_of, is_wiring_page, logical_wires,
                            pin_ids, plan_wires, split_pin)
 from .library import EXTERNAL_BOARD, with_externals
-from .model import Library, Pin, PinKind, Project
+import re
+
+from .model import BORNIER_FAMILY, BoardConnector, ConnectorType, Library, Pin, PinKind, Project
 
 DRC_LAYER = "wab:layer:drc"
 
@@ -104,6 +114,40 @@ def lib_pin(lib: Library, idx: PlanIndex, pin_ref: str) -> Optional[Pin]:
     return conn.pin(n) if conn else None
 
 
+def pin_context(lib: Library, idx: PlanIndex, pin_ref: str
+                ) -> tuple[Optional[BoardConnector], Optional[ConnectorType], Optional[Pin]]:
+    """(connecteur, type, broche) d'une broche du plan ; (None, None, None) pour une borne."""
+    if is_terminal(pin_ref):
+        return None, None, None
+    inst, ref, n = split_pin(pin_ref)
+    board = lib.boards.get(idx.instances.get(inst, ""))
+    conn = board.connector(ref) if board else None
+    if conn is None:
+        return None, None, None
+    return conn, lib.connector_types.get(conn.type), conn.pin(n)
+
+
+def end_domain(lib: Library, idx: PlanIndex, pin_ref: str) -> str:
+    _, ct, _ = pin_context(lib, idx, pin_ref)
+    return ct.domain if ct else "electric"
+
+
+TAPER_THREADS = ("R", "RC", "NPT", "NPTF", "BSPT", "PT")
+
+
+def _sealing_issue(thread: str, sealing: str) -> Optional[str]:
+    """Incohérence filetage / étanchéité, sinon None."""
+    head = re.match(r"[A-Za-z]+", thread.strip())
+    if not head or not sealing:
+        return None
+    kind, s = head.group(0).upper(), sealing.lower()
+    if kind in TAPER_THREADS and "joint" in s:
+        return f"filetage conique {thread} avec {sealing} (étanchéité par le filet : PTFE, pâte)"
+    if kind == "G" and any(x in s for x in ("ptfe", "téflon", "teflon", "pâte", "pate")):
+        return f"filetage cylindrique {thread} avec {sealing} (étanchéité par joint)"
+    return None
+
+
 def signal_name(lib: Library, project: Project, idx: PlanIndex, pin_ref: str) -> Optional[str]:
     if pin_ref in project.signals:
         return project.signals[pin_ref]
@@ -116,7 +160,10 @@ def signal_name(lib: Library, project: Project, idx: PlanIndex, pin_ref: str) ->
 def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
     lib = with_externals(lib, project)
     idx = index_plan(pages)
-    issues: list[Issue] = [Issue("E", "bibliotheque", f"Bibliothèque : {e}") for e in lib.check()]
+    # erreurs de bibliothèque des seules cartes posées dans le plan (et des connecteurs externes)
+    used = set(idx.instances.values())
+    issues: list[Issue] = [Issue("E", "bibliotheque", f"Bibliothèque : {e}") for e in lib.check()
+                           if e.split("/")[0] in used]
 
     for pi in idx.pairing:
         pages_ = ", ".join(sorted({h.page for h in pi.halves}))
@@ -136,6 +183,7 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
 
     numbers: dict[int, list[PlanWire]] = {}
     pin_use: dict[str, list[PlanWire]] = {}
+    ports_seen: set[str] = set()
     for w in idx.wires:
         tag = f"Fil {w.number}" if w.number is not None else f"Fil {w.id}"
         cat = category_of(w, project)
@@ -165,7 +213,24 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
             if not (cat.numbers[0] <= w.number <= cat.numbers[1]):
                 issues.append(Issue("E", "numero_hors_plage",
                                     f"{tag} : hors plage {cat.numbers[0]}-{cat.numbers[1]} de « {cat.label} »", w.page, w.id))
+        fluid = cat.domain != "electric"
         if w.complete and not bad_end:
+            doms = {end: end_domain(lib, idx, end) for end in (w.a, w.b)}
+            wrong = [f"{end} ({doms[end]})" for end in (w.a, w.b) if doms[end] != cat.domain]
+            if wrong:
+                issues.append(Issue("E", "domaine_incompatible",
+                                    f"{tag} : « {cat.label} » ({cat.domain}) raccordé à {', '.join(wrong)}",
+                                    w.page, w.id, [w.a, w.b]))
+                continue
+            if fluid:
+                for end in (w.a, w.b):
+                    issues += _check_port(lib, idx, end, cat, tag, w, ports_seen)
+                continue
+            la, lb = project.location_of(w.a), project.location_of(w.b)
+            if la and lb and la != lb and not any(is_terminal(e) or split_pin(e)[0] == "" for e in (w.a, w.b)):
+                issues.append(Issue("A", "liaison_inter_armoire",
+                                    f"{tag} : {w.a} ({la}) → {w.b} ({lb}) sans bornier ni connecteur de traversée",
+                                    w.page, w.id, [w.a, w.b]))
             if cat.kind == "ribbon_1to1":
                 issues += _check_ribbon(w, tag, lib, project, idx)
             elif not w.signal or w.signal == "*":
@@ -182,7 +247,9 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
             issues.append(Issue("E", "numero_double", f"Numéro {n} porté par {len(ws)} fils", ws[0].page, ws[0].id,
                                 [p for w in ws for p in (w.a, w.b) if p]))
     for pin, ws in pin_use.items():
-        if len(ws) > 1:
+        conn, ct, _ = pin_context(lib, idx, pin)
+        allowed = 2 if ct is not None and ct.family == BORNIER_FAMILY else 1   # borne : un fil de chaque côté
+        if len(ws) > allowed:
             nums = ", ".join(str(w.number or w.id) for w in ws)
             issues.append(Issue("A", "broche_multiple", f"{pin} reçoit {len(ws)} fils ({nums})", ws[0].page, ws[0].id, [pin]))
     waivers = load_waivers(pages)
@@ -198,6 +265,30 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
                                 i.page, i.wire, list(i.pins), ref_fp=i.fp,
                                 fp=fingerprint("derogation_non_justifiee", i.wire, i.message)))
     return issues
+
+
+def _check_port(lib: Library, idx: PlanIndex, end: str, cat, tag: str, w: PlanWire, seen: set[str]) -> list[Issue]:
+    """Orifice d'un raccord fluide : Ø du tube, filetage, étanchéité (une fois par orifice)."""
+    _, ct, pin = pin_context(lib, idx, end)
+    if ct is None or pin is None:
+        return []
+    out = []
+    diameter = pin.diameter or ct.diameter
+    if cat.diameter and diameter and abs(cat.diameter - diameter) > 1e-6:
+        out.append(Issue("E", "diametre_incompatible",
+                         f"{tag} : tube Ø{cat.diameter:g} sur {end} (raccord Ø{diameter:g})", w.page, w.id, [end]))
+    if end in seen:
+        return out
+    seen.add(end)
+    thread, sealing = pin.thread or ct.thread, pin.sealing or ct.sealing
+    missing = [x for x, v in (("filetage", thread), ("Ø du tube", diameter)) if not v]
+    if missing:
+        out.append(Issue("A", "raccord_incomplet", f"{end} : {' et '.join(missing)} non renseigné(s) "
+                         f"(type {ct.id})", w.page, w.id, [end]))
+    problem = _sealing_issue(thread or "", sealing or "")
+    if problem:
+        out.append(Issue("A", "etancheite", f"{end} : {problem}", w.page, w.id, [end]))
+    return out
 
 
 def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: PlanIndex) -> list[Issue]:

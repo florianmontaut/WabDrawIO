@@ -1,0 +1,11 @@
+board_type:
+  id: HVAC-FRL
+  name: {fr: Filtre-régulateur (fictif), en: Filter regulator (fictitious)}
+  default_prefix: FR
+  connectors:
+    - ref: P
+      type: PN_INST_G14_D8
+      function: Air comprimé
+      pins_text: |
+        1 IN
+        2 OUT

@@ -1,0 +1,14 @@
+# Raccords pneumatiques et hydrauliques fictifs (domaine HVAC / AGTU, jalon J5).
+# domain : electric | pneumatic | hydraulic ; thread : filetage ; sealing : étanchéité ;
+# diameter : Ø extérieur du tube raccordé (mm). Une broche (orifice) peut surcharger
+# thread / sealing / diameter. Les codes article réels restent dans la base locale.
+connector_types:
+  - {id: PN_INST_G14_D8, family: Instantané, n_points: 2, domain: pneumatic, thread: G1/4, sealing: joint torique, diameter: 8, pressure_max: 10}
+  - {id: PN_EV52_G18_D6, family: Embase 5/2, n_points: 5, domain: pneumatic, thread: G1/8, sealing: joint torique, diameter: 6, pressure_max: 10,
+     caption: "Embase 5/2 G1/8"}
+  - {id: PN_INST_M5_D6, family: Instantané, n_points: 2, domain: pneumatic, thread: M5, sealing: joint plat, diameter: 6, pressure_max: 10}
+  - {id: HY_DIN2353_M14_D8, family: DIN 2353, n_points: 2, domain: hydraulic, thread: M14x1.5, sealing: cône 24°, diameter: 8, pressure_max: 315}
+  - {id: HY_NPT14_D8, family: Raccord NPT, n_points: 1, domain: hydraulic, thread: NPT1/4, sealing: PTFE, diameter: 8, pressure_max: 250}
+  # électrique : connecteurs d'appareils de terrain
+  - {id: DIN43650_A, family: DIN 43650, n_points: 3, caption: "Bobine DIN 43650 forme A"}
+  - {id: BORNIER_API, family: Bornier API, n_points: 8, caption: "Bornier à ressort 8 points"}
