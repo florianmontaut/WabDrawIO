@@ -53,13 +53,34 @@ _NAT = re.compile(r"(\d+)")
 def natural_key(pin: str) -> tuple:
     """Tri naturel : A2 < A10 < B1 ; 2 < 10."""
     parts = _NAT.split(pin.strip().upper())
-    return tuple(int(p) if p.isdigit() else p for p in parts if p != "")
+    # (0, n) avant (1, texte) : comparable quel que soit le mélange (1, 2, PE ; A2, B1)
+    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts if p != "")
+
+
+DOMAINS = ("electric", "pneumatic", "hydraulic")
+DOMAIN_LABEL = {"electric": "électrique", "pneumatic": "pneumatique", "hydraulic": "hydraulique"}
+
+
+def _domain(v: str) -> str:
+    if v not in DOMAINS:
+        raise ValueError(f"domaine inconnu {v!r} ({', '.join(DOMAINS)})")
+    return v
 
 
 class ConnectorType(BaseModel):
+    """Type de connecteur électrique, ou de raccord fluide (domaine pneumatique / hydraulique).
+
+    Un raccord porte son filetage (G1/4, M5, NPT1/8…), son étanchéité (joint
+    torique, joint plat, cône 24°, PTFE…) et le diamètre extérieur du tube
+    raccordé (mm). Une broche (orifice) peut surcharger ces valeurs."""
     id: str
-    family: str                       # HE10, D3000, CPC, M12...
+    family: str                       # HE10, D3000, CPC, M12, Instantané…
     n_points: int
+    domain: str = "electric"          # electric | pneumatic | hydraulic
+    thread: Optional[str] = None      # raccord : filetage
+    sealing: Optional[str] = None     # raccord : étanchéité
+    diameter: Optional[float] = None  # raccord : Ø extérieur du tube (mm)
+    pressure_max: Optional[float] = None  # bar
     numbering: str = "numeric"        # numeric | AB_rows
     gender: Optional[str] = None      # male / female
     orientation: Optional[str] = None # vertical / horizontal
@@ -68,9 +89,19 @@ class ConnectorType(BaseModel):
     article_code: Optional[str] = None  # code article interne
     caption: Optional[str] = None       # texte affiché sous le repère
 
+    _check_domain = field_validator("domain")(classmethod(lambda cls, v: _domain(v)))
+
+    @property
+    def fluid(self) -> bool:
+        return self.domain != "electric"
+
     @property
     def label(self) -> str:
-        return self.caption or f"{self.family} {self.n_points} pts"
+        if self.caption:
+            return self.caption
+        if self.fluid:
+            return " ".join(x for x in (self.family, self.thread, f"Ø{self.diameter:g}" if self.diameter else "") if x)
+        return f"{self.family} {self.n_points} pts"
 
 
 class Pin(BaseModel):
@@ -79,6 +110,10 @@ class Pin(BaseModel):
     kind: PinKind = PinKind.SIGNAL
     dir: Optional[PinDir] = None
     source: Optional[str] = None         # traçabilité : "586678 f1 B5"
+    # orifice d'un raccord fluide : surcharge du type de connecteur
+    thread: Optional[str] = None
+    sealing: Optional[str] = None
+    diameter: Optional[float] = None
 
     @field_validator("n", mode="before")
     @classmethod
@@ -124,6 +159,9 @@ class BoardConnector(BaseModel):
     group: Optional[str] = None           # groupe de signaux (synoptique)
     layout: PinLayout = Field(default_factory=PinLayout)
     pins: list[Pin] = Field(default_factory=list)
+    location: Optional[str] = None        # emplacement (connecteur externe) : « +B1 »
+    # pontets (bornes ou broches reliées) : « 1-3 » (plage dans l'ordre des broches) ou « 1,4,7 »
+    bridges: list[str] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -146,6 +184,27 @@ class BoardConnector(BaseModel):
 
     def sorted_pins(self) -> list[Pin]:
         return sorted(self.pins, key=lambda p: natural_key(p.n))
+
+    def bridge_groups(self) -> list[list[str]]:
+        """Pontets développés en groupes de numéros ; ValueError si une borne est inconnue."""
+        order = [p.n for p in self.sorted_pins()]
+        upper = [n.upper() for n in order]
+        groups = []
+        for spec in self.bridges:
+            spec = str(spec).replace(" ", "")
+            if "-" in spec and "," not in spec:
+                a, _, b = spec.partition("-")
+                if a.upper() not in upper or b.upper() not in upper:
+                    raise ValueError(f"{self.ref} : pontet {spec} sur une borne inconnue")
+                i, j = sorted((upper.index(a.upper()), upper.index(b.upper())))
+                groups.append(order[i:j + 1])
+            else:
+                names = [s for s in spec.split(",") if s]
+                bad = [s for s in names if s.upper() not in upper]
+                if bad:
+                    raise ValueError(f"{self.ref} : pontet {spec} sur une borne inconnue ({', '.join(bad)})")
+                groups.append([order[upper.index(s.upper())] for s in names])
+        return [g for g in groups if len(g) > 1]
 
     def pin(self, n: str) -> Optional[Pin]:
         n = n.strip().upper()
@@ -186,17 +245,28 @@ class WireCategory(BaseModel):
     id: str
     label: str
     numbers: tuple[int, int]
-    kind: str = "wire"                    # wire | ribbon_1to1 | busbar
+    kind: str = "wire"                    # wire | ribbon_1to1 | busbar | tube
     stroke_color: str = "#000000"
     stroke_width: float = 1.5
     dashed: bool = False
+    domain: str = "electric"              # tube : pneumatic | hydraulic
+    diameter: Optional[float] = None      # tube : Ø extérieur (mm), contrôlé sur les raccords
+    material: Optional[str] = None        # tube : PU, PA, acier…
 
     @field_validator("kind")
     @classmethod
     def _kind(cls, v: str) -> str:
-        if v not in ("wire", "ribbon_1to1", "busbar"):
-            raise ValueError("kind : wire, ribbon_1to1 ou busbar")
+        if v not in ("wire", "ribbon_1to1", "busbar", "tube"):
+            raise ValueError("kind : wire, ribbon_1to1, busbar ou tube")
         return v
+
+    _check_domain = field_validator("domain")(classmethod(lambda cls, v: _domain(v)))
+
+    @model_validator(mode="after")
+    def _tube(self) -> "WireCategory":
+        if (self.kind == "tube") != (self.domain != "electric"):
+            raise ValueError(f"catégorie {self.id} : un tube est pneumatique ou hydraulique, et réciproquement")
+        return self
 
     def edge_style(self) -> str:
         parts = ["edgeStyle=orthogonalEdgeStyle", "rounded=0", "orthogonalLoop=1", "html=1",
@@ -250,6 +320,7 @@ class BoardInstance(BaseModel):
     board: str                            # id de BoardType
     instance: str                         # préfixe de repère : OF1, INV2
     connector_scale: Optional[float] = None   # taille propre à cette carte (sinon celle du plan)
+    location: Optional[str] = None            # emplacement (repérage d'armoire, IEC 81346) : « +A1 »
 
 
 class Revision(BaseModel):
@@ -278,18 +349,69 @@ class Terminal(BaseModel):
     id: str                               # X1
     label: str = ""                       # « +HV »
     page: str = "wiring"                  # wiring | synoptic | both
+    location: Optional[str] = None
+
+
+BORNIER_FAMILY = "Bornier"
+
+
+class TerminalBlock(BaseModel):
+    """Bornier (rail de bornes) d'une armoire ou d'un coffret : bornes « X10/1 », pontets.
+
+        terminal_blocks:
+          - id: X10
+            label: Alimentation 24 V
+            location: "+A1"
+            pins_text: |
+              1 +24V
+              2 +24V
+              3 0V
+              PE PE
+            bridges: ["1-2"]
+    """
+    id: str
+    label: str = ""
+    location: Optional[str] = None
+    pins: list[Pin] = Field(default_factory=list)
+    bridges: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _pins_text(cls, data):
+        if isinstance(data, dict) and "pins_text" in data:
+            data = dict(data)
+            data["pins"] = list(data.get("pins") or []) + parse_pins_text(data.pop("pins_text"))
+        return data
+
+    @property
+    def type_id(self) -> str:
+        return f"__bornier__{self.id}"
+
+    def connector_type(self) -> ConnectorType:
+        return ConnectorType(id=self.type_id, family=BORNIER_FAMILY, n_points=len(self.pins),
+                             caption=f"Bornier · {len(self.pins)} bornes")
+
+    def to_connector(self) -> BoardConnector:
+        return BoardConnector(ref=self.id, type=self.type_id, function=self.label or None,
+                              pins=[p.model_copy() for p in self.pins], location=self.location,
+                              bridges=list(self.bridges))
 
 
 class Project(BaseModel):
     id: str
     title: str = ""
     plan: Optional[str] = None            # chemin du .drawio du projet
+    # bibliothèques propres au projet (ex. domaine HVAC), chemins relatifs au fichier du projet
+    libraries: list[str] = Field(default_factory=list)
     default_category: str = "signal"
     categories: list[WireCategory] = Field(default_factory=list)
     instances: list[BoardInstance] = Field(default_factory=list)
     terminals: list[Terminal] = Field(default_factory=list)
     # connecteurs hors carte, à brochage (ex. J3 : D-SUB9 sur nappe) ; broches « J3/1 »
     connectors: list[BoardConnector] = Field(default_factory=list)
+    terminal_blocks: list[TerminalBlock] = Field(default_factory=list)
+    # emplacements (repérage d'armoire, IEC 81346) : {"+A1": "Armoire de commande"}
+    locations: dict[str, str] = Field(default_factory=dict)
     # repère client d'un connecteur de carte : {"LV-P1": "J1"}
     aliases: dict[str, str] = Field(default_factory=dict)
     signals: dict[str, str] = Field(default_factory=dict)  # nom projet : {"LV-P1/7": "BTMU_OK"}
@@ -310,6 +432,23 @@ class Project(BaseModel):
                 raise ValueError(f"plages de numéros qui se chevauchent : {ida} {a} et {idb} {b}")
         return self
 
+    def external_connectors(self) -> list[BoardConnector]:
+        """Connecteurs hors carte (broches « J3/1 ») puis borniers (bornes « X10/1 »)."""
+        return list(self.connectors) + [tb.to_connector() for tb in self.terminal_blocks]
+
+    def location_of(self, ref: str, instances: Optional[dict[str, str]] = None) -> Optional[str]:
+        """Emplacement d'une broche « LV-P3/A6 », « J3/1 », « X10/1 » ou d'une borne « X1 »."""
+        conn = ref.split("/")[0]
+        if "/" not in ref:
+            t = next((t for t in self.terminals if t.id == conn), None)
+            return t.location if t else None
+        ext = next((c for c in self.external_connectors() if c.ref == conn), None)
+        if ext is not None:
+            return ext.location
+        inst = conn.rpartition("-")[0]
+        bi = next((b for b in self.instances if b.instance == inst), None)
+        return bi.location if bi else None
+
     def category(self, cid: Optional[str]) -> Optional[WireCategory]:
         return next((c for c in self.categories if c.id == cid), None)
 
@@ -326,6 +465,14 @@ class Library(BaseModel):
         errors: list[str] = []
         for b in self.boards.values():
             for c in b.connectors:
+                try:
+                    for g in c.bridge_groups():
+                        names = {c.pin(n).name for n in g}
+                        if len(names) > 1:
+                            errors.append(f"{b.id}/{c.ref} : pontet {'-'.join(g)} entre des bornes de noms "
+                                          f"différents ({', '.join(sorted(names))})")
+                except ValueError as exc:
+                    errors.append(f"{b.id}/{exc}")
                 ct = self.connector_types.get(c.type)
                 if ct is None:
                     errors.append(f"{b.id}/{c.ref} : type de connecteur inconnu '{c.type}'")

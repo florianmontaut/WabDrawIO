@@ -1,0 +1,11 @@
+board_type:
+  id: HVAC-GH
+  name: {fr: Groupe hydraulique (fictif), en: Hydraulic power unit (fictitious)}
+  default_prefix: GH
+  connectors:
+    - ref: H
+      type: HY_DIN2353_M14_D8
+      function: Pression / retour
+      pins_text: |
+        1 P
+        2 T

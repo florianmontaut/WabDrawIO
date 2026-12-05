@@ -42,7 +42,10 @@ DEFAULT_ROOTS = ["library", "local_data"]
 
 
 def _lib(args):
-    lib = load_library(args.roots or DEFAULT_ROOTS)
+    roots = list(args.roots or DEFAULT_ROOTS)
+    if getattr(args, "project", None):        # bibliothèques propres au projet
+        roots += load_project(args.project).libraries
+    lib = load_library(roots)
     errors = lib.check()
     for e in errors:
         print(f"ERREUR bibliothèque : {e}", file=sys.stderr)

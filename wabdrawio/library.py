@@ -64,6 +64,7 @@ def load_project(path: str | Path | None = None) -> Project:
     data = _read_yaml(path).get("project")
     if not data:
         raise LibraryError(f"{path}: clé 'project' absente")
+    extra = data.pop("categories_extra", None) or []   # catégories propres, ajoutées aux héritées
     base = data.pop("categories_from", None)
     if base and not data.get("categories"):
         base_path = (path.parent / base) if not Path(base).is_absolute() else Path(base)
@@ -72,6 +73,9 @@ def load_project(path: str | Path | None = None) -> Project:
         base_data = _read_yaml(base_path)["project"]
         data["categories"] = base_data.get("categories", [])
         data.setdefault("default_category", base_data.get("default_category", "signal"))
+    data["categories"] = list(data.get("categories") or []) + list(extra)
+    data["libraries"] = [str(lib if Path(lib).is_absolute() else (path.parent / lib).resolve())
+                         for lib in data.get("libraries") or []]
     try:
         return Project(**data)
     except Exception as exc:
@@ -82,10 +86,12 @@ EXTERNAL_BOARD = "__ext__"
 
 
 def with_externals(lib: Library, project: Project) -> Library:
-    """Bibliothèque complétée des connecteurs externes du projet (carte virtuelle « __ext__ »,
-    instance vide : broches « J3/1 »)."""
-    if not project.connectors or EXTERNAL_BOARD in lib.boards:
+    """Bibliothèque complétée des connecteurs externes et des borniers du projet (carte
+    virtuelle « __ext__ », instance vide : broches « J3/1 », bornes « X10/1 »)."""
+    conns = project.external_connectors()
+    if not conns or EXTERNAL_BOARD in lib.boards:
         return lib
     ext = BoardType(id=EXTERNAL_BOARD, name={"fr": "Connecteurs externes", "en": "External connectors"},
-                    default_prefix="", connectors=list(project.connectors))
-    return lib.model_copy(update={"boards": {**lib.boards, EXTERNAL_BOARD: ext}})
+                    default_prefix="", connectors=conns)
+    types = {**lib.connector_types, **{tb.type_id: tb.connector_type() for tb in project.terminal_blocks}}
+    return lib.model_copy(update={"boards": {**lib.boards, EXTERNAL_BOARD: ext}, "connector_types": types})

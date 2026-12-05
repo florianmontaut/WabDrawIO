@@ -79,7 +79,33 @@ un Excel / CSV aux colonnes de l'export : `N°, De, Vers, Catégorie, Signal
 retenu`. Les broches doivent être posées dans le plan ; les numéros déjà
 présents sont ignorés ; les fils entre folios reçoivent des renvois.
 
-## 7. Ligne de commande (rappel)
+## 7. HVAC / AGTU : raccords fluides, borniers, emplacements
+
+Exemple complet (équipements fictifs) : `library/projects/exemple_hvac.yaml`,
+bibliothèque `library/domains/hvac/`.
+
+```powershell
+python -m wabdrawio.app --project library/projects/exemple_hvac.yaml
+```
+
+| Besoin | Où | Comment |
+| --- | --- | --- |
+| Raccord pneumatique / hydraulique | type de connecteur | `domain: pneumatic` ou `hydraulic`, `thread` (G1/4, M5, NPT1/4…), `sealing` (joint torique, cône 24°, PTFE…), `diameter` (Ø extérieur du tube, mm). Un orifice peut surcharger ces valeurs (`pins: [{n: "1", name: P, thread: G1/4, diameter: 8}]`). |
+| Tube | catégorie de liaison | `kind: tube`, `domain`, `diameter`, `material`, plage de numéros propre ; dans un projet, `categories_extra` ajoute des catégories à celles héritées. |
+| Bornier | projet, `terminal_blocks` | bornes « X10/1 » ; côté armoire à gauche, côté terrain à droite ; `bridges: ["2-3"]` pour les pontets. |
+| Emplacement (IEC 81346) | projet, `locations` puis `location` sur une carte, un connecteur externe, une borne ou un bornier | « +A1 » affiché en violet devant le titre ; colonnes « Emplacement de / vers » dans la liste des fils. |
+| Bibliothèque d'un domaine | projet, `libraries` | dossiers de bibliothèque supplémentaires, relatifs au fichier du projet. |
+
+Le DRC contrôle en plus : liaison entre domaines différents (fil sur un
+orifice, tube hydraulique sur un raccord pneumatique), Ø du tube différent du
+raccord, raccord sans filetage ou sans Ø, étanchéité incohérente avec le
+filetage (filetage conique avec joint, G avec PTFE), fil direct entre deux
+armoires sans bornier ni connecteur. Les noms d'orifices (P, A, B…) ne sont pas
+comparés. L'export ajoute les feuilles **Raccords**, **Nomenclature
+raccords**, **Borniers** (plan de bornier : pontets, fils de chaque borne) et
+**Emplacements**.
+
+## 8. Ligne de commande (rappel)
 
 ```powershell
 python -m wabdrawio check                                  # bibliothèque
@@ -92,7 +118,7 @@ python -m wabdrawio pdf      --project P.yaml --document wiring
 python -m wabdrawio export   --project P.yaml -o fils.xlsx
 ```
 
-## 8. En cas de souci
+## 9. En cas de souci
 
 | Symptôme | Cause probable | Remède |
 | --- | --- | --- |

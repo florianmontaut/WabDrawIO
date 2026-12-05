@@ -25,7 +25,9 @@ def draw_terminal(term: Terminal, x: float = 0, y: float = 0, parent: str = "1",
     cells = [
         Cell(root_id, parent, "", style("group", container=1, collapsible=0, recursiveResize=0, connectable=0),
              Geometry(x, y, TERM_W, TERM_H), data={"wab_type": "terminal_group", "wab_term_group": term.id}),
-        Cell(make("termtxt", term.id), root_id, f"<b>{term.id}</b>",
+        Cell(make("termtxt", term.id), root_id,
+             (f'<font color="#7F00FF" style="font-size:11px">{term.location}</font> ' if term.location else "")
+             + f"<b>{term.id}</b>",
              style("text", html=1, fontSize=16, fontColor="#FF0000", align="right", verticalAlign="middle", connectable=0),
              Geometry(0, 0, TERM_W - 24, 24)),
         Cell(make("termpt", term.id), root_id, "",

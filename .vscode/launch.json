@@ -14,6 +14,16 @@
       "justMyCode": true
     },
     {
+      "name": "WABdrawio : application (exemple HVAC)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "wabdrawio.app",
+      "args": ["--project", "library/projects/exemple_hvac.yaml"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
       "name": "WABdrawio : application (plan d'essai out/plan.drawio)",
       "type": "debugpy",
       "request": "launch",

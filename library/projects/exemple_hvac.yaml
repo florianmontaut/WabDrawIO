@@ -1,0 +1,74 @@
+# Projet d'exemple HVAC / AGTU (jalon J5), équipements fictifs.
+# Armoire de commande +A1, coffret pneumatique +B1, groupe hydraulique +C1.
+# python -m wabdrawio.app --project library/projects/exemple_hvac.yaml
+project:
+  id: "EX-HVAC-01"
+  title: Commande de registre et surveillance hydraulique
+  plan: out/exemple_hvac.drawio          # relatif au dossier de lancement (racine du dépôt)
+  libraries: [../domains/hvac]          # raccords et équipements du domaine HVAC
+  categories_from: default.yaml
+  # tubes : domaine, Ø extérieur contrôlé sur les raccords, plage de numéros propre
+  categories_extra:
+    - {id: pn8, label: "Tube PU Ø8", kind: tube, domain: pneumatic, diameter: 8, material: PU,
+       numbers: [1000, 1049], stroke_color: "#1F6FB2", stroke_width: 2}
+    - {id: pn6, label: "Tube PU Ø6", kind: tube, domain: pneumatic, diameter: 6, material: PU,
+       numbers: [1050, 1099], stroke_color: "#1F6FB2", stroke_width: 1.5}
+    - {id: hy8, label: "Tube acier Ø8 (hydraulique)", kind: tube, domain: hydraulic, diameter: 8, material: acier,
+       numbers: [1500, 1549], stroke_color: "#C0504D", stroke_width: 2.5}
+
+  # Repérage d'armoire (IEC 81346) : emplacement « + »
+  locations:
+    "+A1": Armoire de commande
+    "+B1": Coffret pneumatique du registre
+    "+C1": Groupe hydraulique
+
+  instances:
+    - {board: HVAC-API, instance: API, location: "+A1"}
+    - {board: HVAC-FRL, instance: FR1, location: "+B1"}
+    - {board: HVAC-EV52, instance: EV1, location: "+B1"}
+    - {board: HVAC-VERIN, instance: V1, location: "+B1"}
+    - {board: HVAC-GH, instance: GH1, location: "+C1"}
+    - {board: HVAC-SP, instance: SP1, location: "+C1"}
+
+  # Borniers : bornes « X10/1 » ; pontets « 2-3 »
+  terminal_blocks:
+    - id: X10
+      label: Départs terrain
+      location: "+A1"
+      pins_text: |
+        1 EV1_CMD
+        2 0V
+        3 0V
+        4 +24V
+        5 PRESS_OK
+        PE PE
+      bridges: ["2-3"]
+    - id: X20
+      label: Coffret pneumatique
+      location: "+B1"
+      pins_text: |
+        1 EV1_CMD
+        2 0V
+        PE PE
+    - id: X30
+      label: Groupe hydraulique
+      location: "+C1"
+      pins_text: |
+        1 +24V
+        2 PRESS_OK
+        3 0V
+
+  # Noms projet des broches d'appareils (bobine, contact du pressostat)
+  signals:
+    "EV1-Y/1": EV1_CMD
+    "SP1-E/4": PRESS_OK
+
+  title_block:
+    drawing_number: "X EX-HVAC-01"
+    title: Schéma de câblage et de tuyauterie
+    subtitle: Commande de registre (exemple)
+    company: ["Société", "Adresse"]
+    drawn: ABC
+    date: "2026-12-06"
+    revisions:
+      - {rev: A, date: "2026-12-06", description: Première émission, author: ABC}

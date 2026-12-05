@@ -29,14 +29,16 @@ def _board_data(board: BoardType, instance: str, view: str) -> dict[str, str]:
             "revision": board.revision or ""}
 
 
-def _title(board: BoardType, lang: str) -> str:
-    return f"<b>{board.title(lang)}</b><br>{board.id}"
+def _title(board: BoardType, lang: str, location: Optional[str] = None) -> str:
+    where = f'<font color="#7F00FF">{location}</font> ' if location else ""
+    return f"{where}<b>{board.title(lang)}</b><br>{board.id}"
 
 
 def draw_board_detailed(lib: Library, board: BoardType, instance: Optional[str] = None,
                         x: float = 0, y: float = 0, parent: str = "1",
                         render: Render = "ports", lang: str = "en", k: float = 1.0,
-                        aliases: Optional[dict[str, str]] = None) -> BoardDrawing:
+                        aliases: Optional[dict[str, str]] = None,
+                        location: Optional[str] = None) -> BoardDrawing:
     """Cadre bleu pointillé + une table par connecteur, rangées en colonnes.
     k : taille d'affichage des connecteurs (1 = 100 %)."""
     instance = instance or board.default_prefix
@@ -64,13 +66,14 @@ def draw_board_detailed(lib: Library, board: BoardType, instance: Optional[str] 
     w = round(max(max_x + pad, 260 * k), 1)
     h = round(max(max_y + pad - gap_y, title_h + 40 * k), 1)
     frame = Cell(
-        id=root_id, parent=parent, value=_title(board, lang),
+        id=root_id, parent=parent, value=_title(board, lang, location),
         style=style("rounded=0", html=1, whiteSpace="wrap", container=1, collapsible=0,
                     recursiveResize=0, connectable=0, dashed=1, dashPattern="8 4", fillColor="none",
                     strokeColor="#0000FF", fontColor="#0000FF", verticalAlign="top",
                     align="left", spacingLeft=8, spacingTop=4, fontSize=round(13 * max(k, 0.8), 1)),
         geometry=Geometry(x, y, w, h),
-        data=dict(_board_data(board, instance, "detailed"), connector_scale=f"{k:g}"))
+        data=dict(_board_data(board, instance, "detailed"), connector_scale=f"{k:g}",
+                  **({"wab_location": location} if location else {})))
     return BoardDrawing([frame] + inner, w, h, root_id)
 
 
@@ -80,7 +83,7 @@ PORT_H = 22
 
 def draw_board_simplified(board: BoardType, instance: Optional[str] = None,
                           x: float = 0, y: float = 0, parent: str = "1",
-                          lang: str = "en") -> BoardDrawing:
+                          lang: str = "en", location: Optional[str] = None) -> BoardDrawing:
     """Bloc de synoptique : cadre, titre, un port par connecteur sur le bord droit.
 
     Le bloc se place à la main ; il reste lié à sa carte par ses données
@@ -92,7 +95,7 @@ def draw_board_simplified(board: BoardType, instance: Optional[str] = None,
     h = TITLE_H + n * (PORT_H + 8) + 10
     w = 300
     cells = [Cell(
-        id=root_id, parent=parent, value=_title(board, lang),
+        id=root_id, parent=parent, value=_title(board, lang, location),
         style=style("rounded=0", html=1, whiteSpace="wrap", container=1, collapsible=0,
                     recursiveResize=0, connectable=0, dashed=1, fillColor="none", strokeColor="#000000",
                     verticalAlign="top", align="left", spacingLeft=8, spacingTop=4),

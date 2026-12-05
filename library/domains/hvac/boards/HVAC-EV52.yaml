@@ -1,0 +1,21 @@
+board_type:
+  id: HVAC-EV52
+  name: {fr: Électrovanne 5/2 monostable (fictive), en: 5/2 solenoid valve (fictitious)}
+  default_prefix: EV
+  connectors:
+    - ref: Y
+      type: DIN43650_A
+      function: Bobine 24 V
+      pins_text: |
+        1 CMD
+        2 0V
+        3 PE
+    - ref: V
+      type: PN_EV52_G18_D6
+      function: Orifices ISO 5599
+      pins:
+        - {n: "1", name: P, thread: G1/4, diameter: 8}
+        - {n: "2", name: B}
+        - {n: "3", name: EB, diameter: null}
+        - {n: "4", name: A}
+        - {n: "5", name: EA}

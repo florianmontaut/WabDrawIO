@@ -25,6 +25,19 @@
         "8770"
       ],
       "port": 8770
+    },
+    {
+      "name": "wabdrawio-hvac",
+      "runtimeExecutable": "C:/Users/Flo/AppData/Local/Microsoft/WindowsApps/PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "wabdrawio.app.server",
+        "--project",
+        "library/projects/exemple_hvac.yaml",
+        "--port",
+        "8771"
+      ],
+      "port": 8771
     }
   ]
 }

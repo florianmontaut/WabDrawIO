@@ -26,6 +26,7 @@ from .drawio.folio import Rect
 from .drawio.reader import index_cells
 from .drawio.terminals import draw_terminal
 from .decisions import apply_signal_labels
+from .library import with_externals
 from .drawio.wires import merge_obsolete_offpage
 from .model import FORMATS_MM, BoardInstance, DisplaySettings, Library, Project
 
@@ -73,14 +74,16 @@ def _items(lib: Library, project: Project, display: DisplaySettings, render: str
         k = inst.connector_scale or display.connector_scale
         declared_inst = inst.instance in declared
         present = _present_ids(pages or [])
-        det = draw_board_detailed(lib, board, inst.instance, render=render, lang=lang, k=k, aliases=project.aliases)
-        syn = draw_board_simplified(board, inst.instance, lang=lang)
+        det = draw_board_detailed(lib, board, inst.instance, render=render, lang=lang, k=k, aliases=project.aliases,
+                                  location=inst.location)
+        syn = draw_board_simplified(board, inst.instance, lang=lang, location=inst.location)
         if board.connectors and (declared_inst or det.root_id in present):
             items.append(Item(f"{inst.instance} ({inst.board})", det, "wiring", k))
         if declared_inst or syn.root_id in present:
             items.append(Item(f"{inst.instance} ({inst.board}) synoptique", syn, "synoptic"))
-    for conn in project.connectors:
-        ctype = lib.connector_types.get(conn.type)
+    ext_lib = with_externals(lib, project)
+    for conn in project.external_connectors():
+        ctype = ext_lib.connector_types.get(conn.type)
         if ctype is None:
             warnings.append(f"connecteur externe {conn.ref} : type {conn.type} inconnu")
             continue

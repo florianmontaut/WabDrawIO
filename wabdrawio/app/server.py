@@ -111,7 +111,8 @@ class AppState:
                             encoding="utf-8")
 
     def library(self):
-        return load_library([ROOT / r for r in self.roots])
+        extra = self.project().libraries if self.project_path else []
+        return load_library([ROOT / r for r in self.roots] + [Path(x) for x in extra])
 
     def project(self):
         return load_project(self.project_path)
