@@ -38,6 +38,18 @@
         "8771"
       ],
       "port": 8771
+    },
+    {
+      "name": "wabdrawio-essai",
+      "runtimeExecutable": "C:/Users/Flo/AppData/Local/Microsoft/WindowsApps/PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "wabdrawio.app.server",
+        "out/essai_j7.drawio",
+        "--port",
+        "8772"
+      ],
+      "port": 8772
     }
   ]
 }

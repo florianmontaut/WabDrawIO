@@ -42,7 +42,12 @@ from ..revisions import (archive, diff_plans, export_diff, list_snapshots, new_r
                          previous_snapshot, resolve_version)
 from ..wire_import import import_wires_file
 from ..library import load_library, load_project, with_externals
-from ..project_store import project_for
+from ..project_store import project_for, store_project
+from ..plan_library import effective_library, library_changes, update_from_library
+from ..connector_gen import layout_of
+from ..drawio.connector import draw_connector
+from ..model import BoardConnector, parse_pins_text, template_pins
+import re as _re
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).resolve().parent / "static"
@@ -113,9 +118,18 @@ class AppState:
                                                ("Synoptique 1", graph_model([]))])),
                             encoding="utf-8")
 
-    def library(self):
+    def raw_library(self):
+        """Bibliothèque telle qu'elle est sur disque (sans les copies du plan)."""
         extra = self.project().libraries
         return load_library([ROOT / r for r in self.roots] + [Path(x) for x in extra])
+
+    def library(self):
+        """Bibliothèque vue par le plan : ses copies des objets posés d'abord."""
+        try:
+            pages = read_models(self.plan)
+        except (OSError, ET.ParseError, ValueError):
+            pages = []
+        return effective_library(self.raw_library(), pages)
 
     def project(self):
         """YAML donné au lancement, sinon projet enregistré dans le plan, sinon projet par défaut."""
@@ -266,6 +280,9 @@ def make_handler(state: AppState):
             if p == "/api/mxlibrary.xml":  # bibliothèque à ouvrir dans draw.io desktop
                 lib, pr = state.library(), state.project()
                 return self._send(build_library(lib, project=pr).encode("utf-8"), "text/xml; charset=utf-8")
+            if p == "/api/library-changes":   # copies du plan qui diffèrent de la bibliothèque
+                ch = library_changes(state.raw_library(), read_models(state.plan))
+                return self._json({"changes": [dict(c.__dict__, updatable=c.updatable) for c in ch]})
             if p == "/api/revisions":
                 return self._json({"snapshots": list_snapshots(state.plan)})
             if p == "/api/display":
@@ -301,11 +318,60 @@ def make_handler(state: AppState):
                         project = state.project()
                         fmt, scale = plan_layout(pages, lib, project)
                         pl = place(pages, d, "wiring" if view == "detailed" else "synoptic", scale, fmt)
-                        finish(pages, project, scale, fmt)
+                        finish(pages, project, scale, fmt, lib)
                         state.write(pages)
                         out = state.drc()
                         report = dict(pl.report.__dict__, page=pl.page, oversize=pl.oversize)
                         out.update({"xml": state.plan.read_text(encoding="utf-8"), "report": report})
+                        return self._json(out)
+                    if p == "/api/insert-connector":   # connecteur seul, depuis la bibliothèque (J7)
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        if state.project_path:
+                            raise ValueError("projet YAML : déclarer le connecteur dans le fichier du projet")
+                        lib = state.library()
+                        ct = lib.connector_types.get(data.get("type", ""))
+                        if ct is None:
+                            raise ValueError(f"type de connecteur inconnu : {data.get('type')}")
+                        ref = (data.get("ref") or "").strip()
+                        if not _re.fullmatch(r"[A-Za-z0-9_.+]+", ref):
+                            raise ValueError("repère : lettres, chiffres, « _ », « . » ou « + » (ni « - » ni « / »)")
+                        project = state.project()
+                        taken = {c.ref for c in project.external_connectors()} | {t.id for t in project.terminals}
+                        if ref in taken:
+                            raise ValueError(f"le repère {ref} est déjà utilisé dans ce plan")
+                        text = data.get("pins_text") or ""
+                        # broche sans nom : nature « signal » (le nom vient de l'autre extrémité des fils)
+                        pins = ([dict(p_, kind="signal") if not p_["name"] else p_ for p_ in parse_pins_text(text)]
+                                if text.strip() else [p_.model_dump() for p_ in template_pins(ct)])
+                        conn = BoardConnector(ref=ref, type=ct.id, function=data.get("function") or None,
+                                              location=data.get("location") or None, layout=layout_of(ct), pins=pins)
+                        project = project.model_copy(update={"connectors": list(project.connectors) + [conn]})
+                        pages = read_models(state.plan)
+                        disp = effective_display(project, state.plan)
+                        d = draw_connector("", conn, ct, render=data.get("render", "ports"), k=disp.connector_scale,
+                                           external=True)
+                        fmt, scale = plan_layout(pages, lib, project)
+                        pl = place(pages, d, "wiring", scale, fmt)
+                        finish(pages, project, scale, fmt, lib)
+                        state.write(pages)
+                        out = state.drc()
+                        out.update({"xml": state.plan.read_text(encoding="utf-8"), "page": pl.page, "ref": ref})
+                        return self._json(out)
+                    if p == "/api/library-update":   # reprend la version de la bibliothèque (J7)
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        pages = read_models(state.plan)
+                        done = update_from_library(pages, state.raw_library(), data.get("keys") or [])
+                        state.write(pages)
+                        project = state.project()
+                        pages = read_models(state.plan)
+                        rep_ = build_plan(pages, state.library(), project,
+                                          display=effective_display(project, state.plan))
+                        state.write(pages)
+                        out = state.drc()
+                        out.update({"xml": state.plan.read_text(encoding="utf-8"), "updated": done,
+                                    "warnings": rep_.warnings})
                         return self._json(out)
                     # ---- J3 : plan complet, PDF, ouverture des fichiers produits
                     if p == "/api/build":

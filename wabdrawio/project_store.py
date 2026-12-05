@@ -50,7 +50,8 @@ def embedded_project(pages: list) -> Optional[Project]:
 
 def store_project(pages: list, project: Project) -> None:
     """Enregistre le projet dans le plan (pages modifiées en place)."""
-    data = project.model_dump(mode="json", exclude={"plan"}, exclude_defaults=True)
+    # valeurs complètes : une broche sans nom garde sa nature « signal » à la relecture
+    data = project.model_dump(mode="json", exclude={"plan"})
     data["id"] = project.id
     text = json.dumps(data, ensure_ascii=False)
     e = _cell(pages)
@@ -137,7 +138,7 @@ def create_plan(path: Path, project: Project, lib) -> Path:
     for kind in ("wiring", "synoptic"):      # un folio de chaque document, même vide
         if not pages_of_kind(pages, kind):
             new_page(pages, kind, rep.scale, rep.fmt)
-    finish(pages, project, rep.scale, rep.fmt)
+    finish(pages, project, rep.scale, rep.fmt, lib)
     # les cartes posées vivent désormais dans le dessin (le dessin fait foi)
     store_project(pages, project.model_copy(update={"instances": []}))
     path.parent.mkdir(parents=True, exist_ok=True)

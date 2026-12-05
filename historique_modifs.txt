@@ -10,3 +10,4 @@
 #05/12/2026: J4 (retours) - connecteurs déplaçables (bornés à leur carte), taille sans perte des positions, différentiel du dessin et choix des versions, routage des connecteurs réduits.
 #06/12/2026: J5 - HVAC / AGTU : raccords pneumatiques et hydrauliques, tubes, borniers et pontets, repérage d'armoire, DRC et nomenclature des raccords, exemple HVAC.
 #06/12/2026: J6 - diffusion : fenêtre qtsocle (Nouveau / Ouvrir / Récents / Propriétés / bibliothèque), projet porté par le plan, jeton du serveur local, exécutable en dossier (build_exe.bat).
+#06/12/2026: J7 - bibliothèque : catalogue (panneau Qt), générateur de connecteurs par famille et dérivation, connecteur posé seul, copies des objets dans le plan et mise à jour avec différences, corbeille.

@@ -296,6 +296,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.act_quit = f.addAction("&Quitter")
         self.act_quit.setShortcut(QtGui.QKeySequence.StandardKey.Quit)
         b = bar.addMenu("&Bibliothèque")
+        self.menu_library = b
+        self.act_newconn = b.addAction("&Nouveau connecteur…")
+        self.act_update = b.addAction("&Mettre à jour le plan depuis la bibliothèque…")
+        b.addSeparator()
         self.act_libdir = b.addAction("&Dossier de la bibliothèque…")
         self.act_libopen = b.addAction("&Ouvrir le dossier")
         h = bar.addMenu("&Aide")
@@ -303,7 +307,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.act_about = h.addAction("À &propos")
 
     def load(self):
-        self.view.setUrl(QtCore.QUrl(self.url))
+        sep = "&" if "?" in self.url else "?"
+        self.view.setUrl(QtCore.QUrl(f"{self.url}{sep}shell=qt"))   # la page masque son panneau de cartes
 
     def closeEvent(self, event):
         # ordre de destruction : la page avant la vue
@@ -327,9 +332,28 @@ class Controller:
         w.act_libopen.triggered.connect(lambda: self._startfile(ensure_library(self.settings.library_dir)))
         w.act_guide.triggered.connect(self.guide)
         w.act_about.triggered.connect(self.about)
+        from .library_dock import LibraryDock, show_update
+        self.dock = LibraryDock(self, w)
+        w.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, self.dock)
+        w.resizeDocks([self.dock], [440], QtCore.Qt.Orientation.Horizontal)
+        w.menu_library.insertAction(w.act_newconn, self.dock.toggleViewAction())
+        self.dock.toggleViewAction().setText("&Catalogue")
+        w.act_newconn.triggered.connect(lambda: self.dock.new_connector())
+        w.act_update.triggered.connect(lambda: show_update(w, self.state, self.run_js))
         self._refresh()
 
     # ------------------------------------------------------------ utilitaires
+    def run_js(self, code: str) -> None:
+        """Action dans la page (draw.io) : le plan affiché et le fichier restent synchrones."""
+        self.w.page.runJavaScript(code)
+
+    def status(self, text: str) -> None:
+        import json
+        self.run_js(f"status({json.dumps(text)}, '')")
+
+    def ensure_library(self) -> Path:
+        return ensure_library(self.settings.library_dir)
+
     def roots(self) -> list[Path]:
         return [ROOT / "library", self.settings.library_dir]
 
@@ -351,6 +375,7 @@ class Controller:
         self.settings.add_recent(plan)
         self._refresh()
         self.w.load()
+        self.dock.refresh()
 
     def open_dialog(self):
         start = str(self.state.plan.parent)
@@ -397,6 +422,7 @@ class Controller:
         self.settings.library_dir = ensure_library(Path(folder))
         self.state.roots = [str(p) for p in self.roots()]
         self.w.load()
+        self.dock.refresh()
 
     def guide(self):
         self._startfile(ROOT / "docs" / "guide_utilisateur.md")

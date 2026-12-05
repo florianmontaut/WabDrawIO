@@ -1,6 +1,6 @@
 [project]
 name = "wabdrawio"
-version = "0.6.0"
+version = "0.7.0"
 description = "Synoptiques et plans de câblage draw.io générés depuis une bibliothèque de cartes"
 requires-python = ">=3.11"
 dependencies = ["pydantic>=2", "pyyaml>=6"]

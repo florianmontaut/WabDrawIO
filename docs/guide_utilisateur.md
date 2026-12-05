@@ -37,6 +37,9 @@ La fenêtre réunit à gauche les commandes, au centre draw.io, en bas le contr�
 | Fichier | Nouveau plan… | gabarit (vierge, exemples, gabarits du service), n° de plan, titres, dessinateur, fichier : le plan est créé avec ses folios et son cartouche (révision A) |
 | Fichier | Ouvrir…, Plans récents | ouvre un plan .drawio |
 | Fichier | Propriétés du projet… | cartouche du plan (n°, titres, dessinateur, vérificateur, approbateur, société) |
+| Bibliothèque | Catalogue | affiche ou masque le panneau de la bibliothèque (§ 1 bis) |
+| Bibliothèque | Nouveau connecteur… | générateur par famille (M12, M8, SUB-D, HE10, Han D / E / A, D3000…) |
+| Bibliothèque | Mettre à jour le plan depuis la bibliothèque… | différences entre les copies du plan et la bibliothèque, reprise des objets cochés |
 | Bibliothèque | Dossier de la bibliothèque… | choisit le dossier des connecteurs, cartes et gabarits (local par défaut, réseau plus tard) |
 | Aide | Guide utilisateur, À propos | ce guide ; version et dossiers utilisés |
 
@@ -45,6 +48,30 @@ borniers…) : un seul fichier .drawio à transmettre. Un projet YAML reste
 possible (`--project`) ; il est alors prioritaire et recopié dans le plan à
 chaque régénération. Les **gabarits** de « Nouveau plan » sont les projets YAML
 du dossier `projects` de chaque bibliothèque.
+
+## 1 bis. La bibliothèque
+
+Le panneau **Bibliothèque** (à gauche) liste les cartes et équipements, puis les
+connecteurs et raccords. Origine : *livrée* (avec l'application), *perso* (ma
+bibliothèque), *plan* (l'objet n'existe plus que dans la copie du plan). « ● » :
+objet posé dans le plan. Filtre sur la référence, la désignation, la famille.
+
+* **Insérer** : sélectionner puis « Câblage » / « Synoptique » (ou double-clic).
+  Une carte demande son repère (instance) ; un **connecteur seul** (un M12
+  femelle, un Han D…) demande son repère (J1, X2…), sa fonction, son
+  emplacement et, si besoin, les noms des broches. Une broche sans nom prend le
+  nom de l'autre extrémité des fils (pas d'écart de signal).
+* **Nouveau…** : générateur. Famille, points, codage, genre, fabricant et codes ;
+  l'identifiant (`M12_A5_F`, `HAN8D_M`, `SUBD9_M`…) et le libellé sont proposés.
+  Le type est enregistré dans *ma bibliothèque* (`connectors/<id>.yaml`).
+  **Dériver…** crée la variante d'un type choisi (ex. la version mâle).
+  Un identifiant existant est signalé ; le remplacer met l'ancienne version
+  dans `_corbeille/` (jamais de suppression).
+* **Copies dans le plan** : le plan garde les définitions des cartes et
+  connecteurs qu'il utilise. Il s'ouvre sans la bibliothèque, et une
+  modification de la bibliothèque ne le change pas tant qu'on ne demande pas
+  « Mettre à jour le plan depuis la bibliothèque » (différences affichées
+  broche par broche, objets à cocher, régénération en gardant les fils).
 
 ## 2. Les notions
 
