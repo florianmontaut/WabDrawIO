@@ -88,6 +88,11 @@ python -m wabdrawio import export_cao.csv --board 586675 --col-connector RefDes 
   surlignage orange) ; « Rétablir » annule. Elles sont mémorisées dans le plan
   et visent un écart précis : s'il change, l'erreur réapparaît. Elles figurent
   dans la feuille DRC de l'export Excel.
+- **Dérogation non justifiée** : la justification reste facultative (l'utilisateur
+  prend la décision et le risque), mais une dérogation sans justification reste
+  visible : avertissement « Dérogation non justifiée » (bouton « Justifier ») et,
+  sur chaque folio de câblage imprimé, encadré « Dérogations » entre la légende
+  et le cartouche, « NON JUSTIFIÉE » en rouge.
 - **Import** CSV / Excel (sans dépendance) : colonnes au choix, filtre sur les
   repères, rapport des broches ajoutées / supprimées / renommées.
 

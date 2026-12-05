@@ -49,6 +49,7 @@ class Issue:
     status: str = "active"   # active | derogation | ignore
     note: str = ""           # justification d'une dérogation
     fp: str = ""             # empreinte (dérogations / erreurs ignorées)
+    ref_fp: str = ""         # avertissement « dérogation non justifiée » : empreinte de l'erreur visée
 
     @property
     def counts(self) -> bool:
@@ -170,7 +171,7 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
                     i = Issue("E", "ecart_signal", f"{tag} : {w.a} « {sa} » ≠ {w.b} « {sb} »",
                               w.page, w.id, [w.a, w.b], [sa, sb])
                     if w.signal == "*":
-                        i.status, i.note = "derogation", "écart accepté"
+                        i.status = "derogation"
                     issues.append(i)
 
     for n, ws in numbers.items():
@@ -187,6 +188,12 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
         decision = waivers.get(i.fp)
         if decision:
             i.status, i.note = decision["mode"], decision.get("note", "")
+    # une dérogation sans justification reste visible : avertissement actif, non dérogeable
+    for i in list(issues):
+        if i.status == "derogation" and not i.note.strip():
+            issues.append(Issue("A", "derogation_non_justifiee", f"Dérogation non justifiée : {i.message}",
+                                i.page, i.wire, list(i.pins), ref_fp=i.fp,
+                                fp=fingerprint("derogation_non_justifiee", i.wire, i.message)))
     return issues
 
 
@@ -223,13 +230,59 @@ def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: Pl
     i = Issue("E", "ecart_signal", f"{tag} (nappe {conn_of(w.a)} ↔ {conn_of(w.b)}) : {len(diffs)} écart(s) : {shown}",
               w.page, w.id, pins, [])
     if w.signal == "*":
-        i.status, i.note = "derogation", "écart accepté"
+        i.status = "derogation"
     return [i]
 
 
 # --------------------------------------------------------------------------
 # Calque DRC : surlignage des broches en cause
 # --------------------------------------------------------------------------
+DEROG_LAYER = "wab:layer:derogations"
+
+
+def write_derogation_box(pages: list, issues: list[Issue]) -> int:
+    """Encadré « Dérogations » imprimé sur chaque folio de câblage concerné, entre la
+    légende et le cartouche : chaque dérogation et sa justification, « NON JUSTIFIÉE »
+    en rouge sinon. Renvoie le nombre de dérogations listées."""
+    from html import escape
+    from .drawio.folio import folio_geometry_of
+    derogs = [i for i in issues if i.status == "derogation"]
+    listed = 0
+    for name, model in pages:
+        root = model.find("root")
+        clear_layer(root, DEROG_LAYER, "wab:derog:")
+        if not is_wiring_page(name):
+            continue
+        mine = [i for i in derogs if (i.page or "").split(" / ")[0] == name or (not i.page and name == pages[0][0])]
+        if not mine:
+            continue
+        g = folio_geometry_of(model)
+        s, lg, tb = g.s, g.legend, g.title_block
+        x, w = lg.right + 10 * s, tb.x - lg.right - 20 * s
+        if w < 120 * s:
+            continue
+        line_h, font = 11 * s, round(8 * s, 1)
+        max_lines = max(1, int((lg.h - 16 * s) / line_h))
+        rows = []
+        for i in mine[:max_lines]:
+            just = (f"<i>{escape(i.note)}</i>" if i.note.strip()
+                    else '<b><font color="#CC0000">NON JUSTIFIÉE</font></b>')
+            rows.append(f"{escape(i.message)} — {just}")
+        if len(mine) > max_lines:
+            rows.append(f"… et {len(mine) - max_lines} autre(s) : voir l'export Excel, feuille DRC")
+        html = f"<b>Dérogations ({len(mine)})</b><br>" + "<br>".join(rows)
+        ET.SubElement(root, "mxCell", {"id": DEROG_LAYER, "value": "Dérogations", "style": "locked=1;", "parent": "0"})
+        cell = ET.SubElement(root, "mxCell", {
+            "id": f"wab:derog:{name}", "value": html, "parent": DEROG_LAYER, "vertex": "1",
+            "style": f"rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacingLeft={round(6 * s)};"
+                     f"spacingTop={round(4 * s)};fontSize={font};fillColor=#FFFFFF;strokeColor=#9E9E9E;"
+                     "connectable=0;overflow=hidden;"})
+        ET.SubElement(cell, "mxGeometry", {"x": f"{x:.1f}", "y": f"{lg.y:.1f}", "width": f"{w:.1f}",
+                                           "height": f"{lg.h:.1f}", "as": "geometry"})
+        listed += len(mine)
+    return listed
+
+
 MARK_COLORS = {"active": "#FF0000", "ignore": "#FF9900", "derogation": "#9E9E9E"}
 MARK_PRIORITY = {"active": 3, "ignore": 2, "derogation": 1}
 

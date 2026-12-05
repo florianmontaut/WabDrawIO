@@ -147,7 +147,9 @@ function showDrc(d) {
   const item = ([i, k], cls) => {
     const choices = (i.choices || []).filter(c => c !== null && c !== undefined && c !== '*');
     let btns = '';
-    if (i.status === 'active') {
+    if (i.code === 'derogation_non_justifiee') {
+      btns = `<div class="row"><button class="small" data-justify="${k}" title="Saisir la justification de la dérogation">Justifier</button></div>`;
+    } else if (i.status === 'active') {
       btns = '<div class="row">'
         + (i.code === 'ecart_signal' && i.wire
             ? choices.map(c => `<button class="small" data-wire="${esc(i.wire)}" data-signal="${esc(c)}">Retenir « ${esc(c)} »</button>`).join('')
@@ -156,7 +158,9 @@ function showDrc(d) {
         + `<button class="small" data-fp="${k}" data-mode="ignore" title="Mettre de côté pour plus tard (surligné en orange)">Ignorer</button>`
         + '</div>';
     } else {
+      const unjust = i.status === 'derogation' && !(i.note || '').trim();
       btns = `<div class="row">${i.note ? `<span class="cats">${esc(i.note)}</span>` : ''}`
+        + (unjust ? `<span class="err"><b>non justifiée</b></span><button class="small" data-justify="${k}">Justifier</button>` : '')
         + `<button class="small" data-fp="${k}" data-mode="" title="L'erreur redevient à traiter">Rétablir</button></div>`;
     }
     const loc = i.locate ? ` loc" data-k="${k}" title="Cliquer pour localiser dans le plan` : '';
@@ -168,6 +172,8 @@ function showDrc(d) {
   $('drc').innerHTML = html;
   $('drc').querySelectorAll('button[data-wire]').forEach(b =>
     b.addEventListener('click', ev => { ev.stopPropagation(); chooseSignal(b.dataset.wire, b.dataset.signal); }));
+  $('drc').querySelectorAll('button[data-justify]').forEach(b =>
+    b.addEventListener('click', ev => { ev.stopPropagation(); justify(issues[+b.dataset.justify]); }));
   $('drc').querySelectorAll('button[data-fp]').forEach(b =>
     b.addEventListener('click', ev => { ev.stopPropagation(); waive(issues[+b.dataset.fp], b.dataset.mode || null); }));
   $('drc').querySelectorAll('.issue.loc').forEach(el =>
@@ -258,6 +264,13 @@ async function action(path, extra, done) {
 
 function chooseSignal(wire, signal) {
   action('/api/signal', {wire, signal}, () => status(`Signal retenu : ${signal} (étiquettes des broches mises à jour)`));
+}
+
+function justify(issue) {
+  const note = window.prompt('Justification de la dérogation :', issue.note || '');
+  if (note === null || !note.trim()) return;
+  action('/api/waive', {fp: issue.ref_fp || issue.fp, mode: 'derogation', note: note.trim()},
+         () => status('Dérogation justifiée'));
 }
 
 function waive(issue, mode) {

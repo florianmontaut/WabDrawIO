@@ -129,3 +129,32 @@ def test_api_waive(tmp_path):
         assert "Nom carte : DIN_1" in r["xml"]                    # l'autre broche affiche DIN_2
     finally:
         httpd.shutdown()
+
+
+def test_unjustified_derogation_stays_visible_until_justified(pages, lib, project):
+    from wabdrawio.drc import DEROG_LAYER, write_derogation_box
+    i = gap(pages, lib, project)
+    set_waiver(pages, i.fp, "derogation", note="")              # dérogation sans justification
+    issues = run_drc(pages, lib, project)
+    warn = next(x for x in issues if x.code == "derogation_non_justifiee")
+    assert warn.severity == "A" and warn.status == "active" and warn.ref_fp == i.fp and warn.wire == "w1"
+    # imprimée sur le folio, en rouge
+    assert write_derogation_box(pages, issues) == 1
+    box = index_cells(pages[0][1])[f"wab:derog:{pages[0][0]}"]
+    assert box.parent == DEROG_LAYER and "NON JUSTIFIÉE" in box.value and "Fil" in box.value
+    # justifiée : l'avertissement disparaît, la justification est imprimée
+    set_waiver(pages, i.fp, "derogation", note="pont validé en essai")
+    issues = run_drc(pages, lib, project)
+    assert not [x for x in issues if x.code == "derogation_non_justifiee"]
+    write_derogation_box(pages, issues)
+    box = index_cells(pages[0][1])[f"wab:derog:{pages[0][0]}"]
+    assert "pont validé en essai" in box.value and "NON JUSTIFIÉE" not in box.value
+    # plus de dérogation : l'encadré disparaît
+    set_waiver(pages, i.fp, None)
+    write_derogation_box(pages, run_drc(pages, lib, project))
+    assert DEROG_LAYER not in index_cells(pages[0][1])
+
+
+def test_legacy_accept_counts_as_unjustified(pages, lib, project):
+    set_wire_signal(pages, "w1", "*")
+    assert [x for x in run_drc(pages, lib, project) if x.code == "derogation_non_justifiee"]

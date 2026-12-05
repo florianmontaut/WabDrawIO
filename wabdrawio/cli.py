@@ -27,7 +27,7 @@ from .drawio.mxlibrary import write_library
 from .drawio.reader import extract_wires
 from .drawio.wires import number_wires
 from .decisions import apply_signal_labels
-from .drc import run_drc, write_drc_layer
+from .drc import run_drc, write_derogation_box, write_drc_layer
 from .exports import export_wiring
 from .importers import diff_board, extract_pins, merge_into_board_yaml, read_table
 from .library import load_library, load_project
@@ -146,6 +146,11 @@ def cmd_pdf(args) -> int:
     path = _plan_path(argparse.Namespace(file=args.file), project)
     suffix = {"wiring": "_cablage", "synoptic": "_synoptique"}.get(args.document or "", "")
     out = Path(args.output) if args.output else path.with_name(path.stem + suffix + ".pdf")
+    # encadré des dérogations à jour avant impression
+    lib, _ = _lib(args)
+    pages = read_models(path)
+    write_derogation_box(pages, run_drc(pages, lib, project))
+    _save(path, pages)
     export_pdf(path, out, args.drawio, document=args.document)
     print(f"{out} écrit")
     return 0
@@ -177,6 +182,7 @@ def cmd_drc(args) -> int:
     if args.layer:
         apply_signal_labels(pages, project.signals)
         n = write_drc_layer(pages, issues)
+        write_derogation_box(pages, issues)
         _save(path, pages)
         print(f"calque DRC : {n} broche(s) surlignée(s)")
     errors = sum(i.counts for i in issues)

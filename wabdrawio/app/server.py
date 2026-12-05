@@ -33,7 +33,7 @@ from ..drawio.router import route_page, route_pages
 from ..settings import clear_plan_setting, effective_display, save_plan_settings
 from ..drawio.mxlibrary import build_library, drawio_config_libraries
 from ..drawio.wires import category_of, number_wires, set_wire_signal
-from ..drc import index_plan, run_drc, signal_name, write_drc_layer
+from ..drc import index_plan, run_drc, signal_name, write_derogation_box, write_drc_layer
 from ..decisions import apply_signal_labels, set_waiver
 from ..exports import export_wiring
 from ..library import load_library, load_project
@@ -148,6 +148,7 @@ class AppState:
         apply_signal_labels(pages, project.signals)    # noms retenus affichés sur les broches
         issues = run_drc(pages, self.library(), project)
         marks = write_drc_layer(pages, issues)
+        write_derogation_box(pages, issues)            # dérogations imprimées sur le folio
         self.write(pages)
         out = self.drc(pages)
         out.update({"xml": self.plan.read_text(encoding="utf-8"), "marks": marks})
@@ -289,6 +290,7 @@ def make_handler(state: AppState):
                         doc = data.get("document")  # wiring | synoptic | None
                         suffix = {"wiring": "_cablage", "synoptic": "_synoptique"}.get(doc or "", "")
                         target = state.plan.with_name(state.plan.stem + suffix + ".pdf")
+                        state.with_layer(read_models(state.plan))   # encadré des dérogations à jour
                         export_pdf(state.plan, target, document=doc)
                         return self._json({"path": str(target)})
                     if p == "/api/route-page":  # routage d'un folio, appliqué par le pont sans rechargement
