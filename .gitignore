@@ -1,0 +1,15 @@
+# --- Confidentiel : ne jamais versionner les données sources réelles ---
+docs/examples/
+local_data/
+*.pdf
+
+# Fichiers générés
+out/
+vendor/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/

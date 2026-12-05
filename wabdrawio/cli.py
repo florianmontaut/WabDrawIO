@@ -108,7 +108,7 @@ def main(argv=None) -> int:
     b.add_argument("board")
     b.add_argument("-o", "--output", required=True)
     b.add_argument("--instance")
-    b.add_argument("--render", choices=["table", "ports"], default="table")
+    b.add_argument("--render", choices=["ports", "table"], default="ports")
     b.add_argument("--merge", action="store_true", help="régénère dans le fichier existant")
     b.set_defaults(func=cmd_board)
 
@@ -119,7 +119,7 @@ def main(argv=None) -> int:
 
     l = sub.add_parser("library")
     l.add_argument("-o", "--output", required=True)
-    l.add_argument("--render", choices=["table", "ports"], default="table")
+    l.add_argument("--render", choices=["ports", "table"], default="ports")
     l.set_defaults(func=cmd_library)
 
     w = sub.add_parser("wires")

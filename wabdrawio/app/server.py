@@ -137,7 +137,7 @@ def make_handler(state: AppState):
                         instance = data.get("instance") or None
                         if view == "detailed":
                             d = draw_board_detailed(lib, board, instance,
-                                                    render=data.get("render", "table"))
+                                                    render=data.get("render", "ports"))
                         else:
                             d = draw_board_simplified(board, instance)
                         pages = read_models(state.plan)

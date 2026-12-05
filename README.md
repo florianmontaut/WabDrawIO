@@ -22,7 +22,16 @@ python tools/extract_drawio_webapp.py      # copie draw.io (Apache 2.0) depuis d
 ```
 
 Pour la fenêtre Qt (sinon l'interface s'ouvre dans le navigateur) :
-`python -m pip install PyQt6-WebEngine`.
+`python -m pip install --upgrade PyQt6 PyQt6-WebEngine`. Si pip refuse le
+certificat de PyPI (antivirus ou proxy qui inspecte le HTTPS), ajouter
+`--use-feature=truststore` pour utiliser les certificats de Windows.
+
+Sous le Python du Microsoft Store, le bac à sable Chromium de QtWebEngine
+empêche tout rendu : l'application le désactive alors et, en compensation,
+refuse toute navigation hors de 127.0.0.1.
+
+Les broches sont rendues en « ports » par défaut (décision D1) ; le rendu
+table reste disponible avec `--render table`.
 
 ## Utilisation
 

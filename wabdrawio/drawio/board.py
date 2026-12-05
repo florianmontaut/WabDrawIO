@@ -35,7 +35,7 @@ def _title(board: BoardType, lang: str) -> str:
 
 def draw_board_detailed(lib: Library, board: BoardType, instance: Optional[str] = None,
                         x: float = 0, y: float = 0, parent: str = "1",
-                        render: Render = "table", lang: str = "en") -> BoardDrawing:
+                        render: Render = "ports", lang: str = "en") -> BoardDrawing:
     """Cadre bleu pointillé + une table par connecteur, rangées en colonnes."""
     instance = instance or board.default_prefix
     root_id = make_id("board", instance)
@@ -60,7 +60,7 @@ def draw_board_detailed(lib: Library, board: BoardType, instance: Optional[str] 
     frame = Cell(
         id=root_id, parent=parent, value=_title(board, lang),
         style=style("rounded=0", html=1, whiteSpace="wrap", container=1, collapsible=0,
-                    recursiveResize=0, dashed=1, dashPattern="8 4", fillColor="none",
+                    recursiveResize=0, connectable=0, dashed=1, dashPattern="8 4", fillColor="none",
                     strokeColor="#0000FF", fontColor="#0000FF", verticalAlign="top",
                     align="left", spacingLeft=8, spacingTop=4, fontSize=13),
         geometry=Geometry(x, y, w, h),
@@ -88,7 +88,7 @@ def draw_board_simplified(board: BoardType, instance: Optional[str] = None,
     cells = [Cell(
         id=root_id, parent=parent, value=_title(board, lang),
         style=style("rounded=0", html=1, whiteSpace="wrap", container=1, collapsible=0,
-                    recursiveResize=0, dashed=1, fillColor="none", strokeColor="#000000",
+                    recursiveResize=0, connectable=0, dashed=1, fillColor="none", strokeColor="#000000",
                     verticalAlign="top", align="left", spacingLeft=8, spacingTop=4),
         geometry=Geometry(x, y, w, h),
         data=_board_data(board, instance, "simplified"))]

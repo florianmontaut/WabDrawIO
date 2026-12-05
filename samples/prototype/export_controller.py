@@ -123,7 +123,7 @@ class DrawIOExporter:
     def _create_base(self):
         
         
-        '''<object label="J1" code_FAY="6006200.000" fabricant="TE connectivity" n_pins="34" id="m_dxeRHbL6cT-NEnoDE0-1">
+        '''<object label="J1" code_FAY="0000000.000" fabricant="TE connectivity" n_pins="34" id="m_dxeRHbL6cT-NEnoDE0-1">
             <mxCell style="shape=table;startSize=30;container=1;collapsible=0;childLayout=tableLayout;flipH=0;flipV=0;direction=east;" parent="1" vertex="1">
             <mxGeometry x="246.05999999999995" y="364.16999999999996" width="433.53999999999996" height="70.57" as="geometry" />
             </mxCell>

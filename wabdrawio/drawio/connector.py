@@ -1,12 +1,12 @@
 """Vue détaillée d'un connecteur : table de brochage draw.io.
 
-Deux rendus visuellement proches, pour trancher la décision D1 :
+Deux rendus visuellement proches :
 
+* ``ports`` (par défaut, décision D1 du 5 décembre 2026) : conteneur +
+  rectangles, une cellule connectable par broche ; seul le numéro de broche
+  accepte un fil (cadre, en-tête et noms ne sont pas connectables).
 * ``table`` : vraie table draw.io (shape=table / tableRow / partialRectangle),
-  éditable comme un tableau ; la cellule « numéro » de chaque broche est
-  connectable, avec un identifiant et des données propres.
-* ``ports``  : conteneur + rectangles libres, une cellule connectable par
-  broche ; plus robuste pour l'accroche des fils, moins « tableau ».
+  conservée en option.
 
 Dans les deux cas, chaque numéro de broche est une cellule
 ``wab:pin:<instance>:<connecteur>:<broche>`` portant l'attribut ``wab_pin``.
@@ -141,7 +141,7 @@ class ConnectorDrawing:
 
 def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
                    x: float = 0, y: float = 0, parent: str = "1",
-                   render: Render = "table") -> ConnectorDrawing:
+                   render: Render = "ports") -> ConnectorDrawing:
     rows = layout_rows(conn)
     widths = column_widths(rows)
     table_w = sum(widths)
@@ -152,7 +152,7 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
     group_id = make_id("conn", instance, conn.ref)
     cells: list[Cell] = [Cell(
         id=group_id, parent=parent, value="",
-        style=style("group", container=1, collapsible=0, recursiveResize=0),
+        style=style("group", container=1, collapsible=0, recursiveResize=0, connectable=0),
         geometry=Geometry(x, y, table_w, total_h),
         data={"wab_type": "connector", "wab_conn": ref, "connector_type": ctype.id,
               "family": ctype.family, "n_points": str(ctype.n_points),
@@ -173,7 +173,7 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
             id=head_id, parent=group_id, value=ref,
             style=style("swimlane", startSize=HEADER_H, container=1, collapsible=0,
                         fontStyle=1, fontSize=12, fillColor="#DAE8FC", swimlaneFillColor="#FFFFFF",
-                        strokeColor="#000000", html=1, childLayout=None),
+                        strokeColor="#000000", html=1, childLayout=None, connectable=0),
             geometry=Geometry(0, 0, table_w, table_h)))
 
     for i, row in enumerate(rows):

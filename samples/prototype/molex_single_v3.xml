@@ -3,7 +3,7 @@
 		<root>
 			<mxCell id="0"/>
 			<mxCell id="1" parent="0"/>
-			<object label="J1" codeFAY="6006200.000" fabricant="TE connectivity" npins="34" id="idf45fc320">
+			<object label="J1" codeFAY="0000000.000" fabricant="TE connectivity" npins="34" id="idf45fc320">
 				<mxCell style="shape=table;startSize=30;container=1;collapsible=0;childLayout=tableLayout;flipH=0;flipV=0;direction=east;" vertex="1" parent="1">
 				<mxGeometry x="100" y="100" width="160" height="162" as="geometry"/>
 				</mxCell>

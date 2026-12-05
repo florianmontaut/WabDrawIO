@@ -326,7 +326,7 @@
         <mxCell id="npRCNxODgSh9Bjc0Rw5K-35" value="" style="pointerEvents=1;fillColor=strokeColor;verticalLabelPosition=bottom;shadow=0;dashed=0;align=center;html=1;verticalAlign=top;shape=mxgraph.electrical.diodes.diode;sketch=0;strokeColor=default;rotation=-90;" parent="1" vertex="1">
           <mxGeometry x="1095" y="595.01" width="50" height="30" as="geometry" />
         </mxCell>
-        <object label="J1" code_FAY="6917053.000" fabricant="TE connectivity" n_pins="16" id="H9D_nd9ErSRAutxa6bye-1">
+        <object label="J1" code_FAY="0000000.000" fabricant="TE connectivity" n_pins="16" id="H9D_nd9ErSRAutxa6bye-1">
           <mxCell style="shape=table;startSize=30;container=1;collapsible=0;childLayout=tableLayout;flipH=0;flipV=0;direction=east;" vertex="1" parent="1">
             <mxGeometry x="160" y="720" width="440" height="200" as="geometry" />
           </mxCell>
@@ -515,7 +515,7 @@
             <mxRectangle width="40" height="22" as="alternateBounds" />
           </mxGeometry>
         </mxCell>
-        <object label="J2" code_FAY="6917078.000" fabricant="TE connectivity" n_pins="8" id="H9D_nd9ErSRAutxa6bye-42">
+        <object label="J2" code_FAY="0000000.000" fabricant="TE connectivity" n_pins="8" id="H9D_nd9ErSRAutxa6bye-42">
           <mxCell style="shape=table;startSize=30;container=1;collapsible=0;childLayout=tableLayout;flipH=0;flipV=0;direction=east;" vertex="1" parent="1">
             <mxGeometry x="800" y="720" width="433.54" height="150" as="geometry" />
           </mxCell>
@@ -612,7 +612,7 @@
             <mxRectangle width="53" height="30" as="alternateBounds" />
           </mxGeometry>
         </mxCell>
-        <object label="J3" code_FAY="6917060.000" fabricant="TE connectivity" n_pins="6" id="H9D_nd9ErSRAutxa6bye-53">
+        <object label="J3" code_FAY="0000000.000" fabricant="TE connectivity" n_pins="6" id="H9D_nd9ErSRAutxa6bye-53">
           <mxCell style="shape=table;startSize=30;container=1;collapsible=0;childLayout=tableLayout;flipH=0;flipV=0;direction=east;" vertex="1" parent="1">
             <mxGeometry x="360" y="960" width="215.54000000000002" height="172" as="geometry" />
           </mxCell>

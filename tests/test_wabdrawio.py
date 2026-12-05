@@ -180,3 +180,12 @@ def test_reads_compressed_file(tmp_path, lib, demo):
     path.write_text(f'<mxfile><diagram name="S">{compress(xml)}</diagram></mxfile>', encoding="utf-8")
     (name, model), = read_models(path)
     assert name == "S" and "wab:synbox:DEMO" in index_cells(model)
+
+
+def test_ports_is_default_and_only_pins_accept_wires(lib, demo):
+    """Décision D1 : rendu « ports » ; seul le numéro de broche est connectable."""
+    d = draw_board_detailed(lib, demo)
+    assert any(c.style.startswith("swimlane") for c in d.cells)
+    assert not any("shape=table" in c.style for c in d.cells)
+    connectable = [c for c in d.cells if "connectable=0" not in c.style]
+    assert connectable and all(c.data.get("wab_type") == "pin" for c in connectable)
