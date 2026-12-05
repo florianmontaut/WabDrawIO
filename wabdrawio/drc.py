@@ -11,6 +11,10 @@ Règles :
   A sans_numero          fil pas encore numéroté
   A broche_multiple      plusieurs fils sur la même broche
   E bibliotheque         erreur de la bibliothèque elle-même
+  E borne_inconnue       fil vers une borne externe absente du plan
+  E renvoi_orphelin      renvoi de folio sans moitié correspondante
+  E renvoi_multiple      plus de deux moitiés sur le même libellé de renvoi
+  E renvoi_numeros       les deux moitiés d'un fil portent des numéros différents
 
 Un écart de signal est tranché en renseignant `wab_signal` sur le fil (un des
 deux noms, ou « * » pour accepter l'écart). Les broches en cause sont
@@ -22,8 +26,9 @@ import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from typing import Optional
 
-from .drawio.reader import CellInfo, index_cells
-from .drawio.wires import PlanWire, category_of, conn_of, plan_wires, split_pin
+from .drawio.reader import CellInfo, abs_rect, index_cells
+from .drawio.wires import (PairingIssue, PlanWire, category_of, conn_of, is_wiring_page, logical_wires,
+                           plan_wires, split_pin)
 from .model import Library, Pin, PinKind, Project
 
 DRC_LAYER = "wab:layer:drc"
@@ -48,11 +53,18 @@ class PlanIndex:
     """Ce que le plan contient : cartes posées, broches dessinées, fils."""
     instances: dict[str, str] = field(default_factory=dict)          # LV -> 586675
     pin_cells: dict[str, tuple[str, CellInfo, dict]] = field(default_factory=dict)  # LV-P3/A6 -> (page, cell, cells)
-    wires: list[PlanWire] = field(default_factory=list)
+    terminals: dict[str, str] = field(default_factory=dict)          # X1 -> « +HV »
+    wires: list[PlanWire] = field(default_factory=list)              # fils logiques (moitiés appariées)
+    pairing: list[PairingIssue] = field(default_factory=list)
+
+
+def is_terminal(ref: Optional[str]) -> bool:
+    return bool(ref) and "/" not in ref
 
 
 def index_plan(pages: list) -> PlanIndex:
     idx = PlanIndex()
+    halves = []
     for name, model in pages:
         cells = index_cells(model)
         for c in cells.values():
@@ -60,11 +72,17 @@ def index_plan(pages: list) -> PlanIndex:
                 idx.instances[c.data["wab_instance"]] = c.data["wab_board"]
             elif c.data.get("wab_type") == "pin":
                 idx.pin_cells.setdefault(c.data["wab_pin"], (name, c, cells))
-        idx.wires += plan_wires(name, cells)
+            elif c.data.get("wab_type") == "terminal":
+                idx.terminals[c.data["wab_term"]] = c.data.get("signal_board", c.data["wab_term"])
+        if is_wiring_page(name):
+            halves += plan_wires(name, cells)
+    idx.wires, idx.pairing = logical_wires(halves)
     return idx
 
 
 def lib_pin(lib: Library, idx: PlanIndex, pin_ref: str) -> Optional[Pin]:
+    if is_terminal(pin_ref):
+        return None
     inst, ref, n = split_pin(pin_ref)
     board = lib.boards.get(idx.instances.get(inst, ""))
     conn = board.connector(ref) if board else None
@@ -74,6 +92,8 @@ def lib_pin(lib: Library, idx: PlanIndex, pin_ref: str) -> Optional[Pin]:
 def signal_name(lib: Library, project: Project, idx: PlanIndex, pin_ref: str) -> Optional[str]:
     if pin_ref in project.signals:
         return project.signals[pin_ref]
+    if is_terminal(pin_ref):
+        return idx.terminals.get(pin_ref)
     p = lib_pin(lib, idx, pin_ref)
     return p.name if p else None
 
@@ -81,6 +101,15 @@ def signal_name(lib: Library, project: Project, idx: PlanIndex, pin_ref: str) ->
 def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
     idx = index_plan(pages)
     issues: list[Issue] = [Issue("E", "bibliotheque", f"Bibliothèque : {e}") for e in lib.check()]
+
+    for pi in idx.pairing:
+        pages_ = ", ".join(sorted({h.page for h in pi.halves}))
+        msg = {"renvoi_orphelin": f"Renvoi « {pi.key} » ({pages_}) : pas de moitié correspondante sur un autre folio",
+               "renvoi_multiple": f"Renvoi « {pi.key} » : {len(pi.halves)} moitiés de fil ({pages_}), 2 attendues",
+               "renvoi_numeros": f"Renvoi « {pi.key} » : les deux moitiés portent des numéros différents "
+                                 f"({', '.join(str(h.number) for h in pi.halves)})"}[pi.code]
+        issues.append(Issue("E", pi.code, msg, pi.halves[0].page, pi.halves[0].id,
+                            [e for h in pi.halves for e in (h.a, h.b) if e]))
 
     numbers: dict[int, list[PlanWire]] = {}
     pin_use: dict[str, list[PlanWire]] = {}
@@ -95,6 +124,11 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
             if not end:
                 continue
             pin_use.setdefault(end, []).append(w)
+            if is_terminal(end):
+                if end not in idx.terminals:
+                    bad_end = True
+                    issues.append(Issue("E", "borne_inconnue", f"{tag} : borne {end} absente du plan", w.page, w.id))
+                continue
             p = lib_pin(lib, idx, end)
             if p is None:
                 bad_end = True
@@ -129,6 +163,9 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
 
 
 def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: PlanIndex) -> list[Issue]:
+    if is_terminal(w.a) or is_terminal(w.b):
+        return [Issue("E", "nappe_incompatible", f"{tag} : une nappe relie deux connecteurs, pas une borne",
+                      w.page, w.id, [p for p in (w.a, w.b) if not is_terminal(p)])]
     ia, ra, na = split_pin(w.a)
     ib, rb, nb = split_pin(w.b)
     if na != "1" or nb != "1":
@@ -162,27 +199,6 @@ def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: Pl
 # --------------------------------------------------------------------------
 # Calque DRC : surlignage des broches en cause
 # --------------------------------------------------------------------------
-def _abs_xy(cells: dict[str, CellInfo], cid: str) -> tuple[float, float, float, float]:
-    x = y = 0.0
-    w = h = 0.0
-    cur = cells.get(cid)
-    first = True
-    while cur is not None and cur.parent not in (None, "0"):
-        cell = cur.elem if cur.elem.tag == "mxCell" else cur.elem.find("mxCell")
-        g = cell.find("mxGeometry") if cell is not None else None
-        if g is not None:
-            x += float(g.get("x", 0))
-            y += float(g.get("y", 0))
-            if first:
-                w, h = float(g.get("width", 0)), float(g.get("height", 0))
-        first = False
-        parent = cells.get(cur.parent)
-        if parent is None or parent.parent == "0":  # calque atteint
-            break
-        cur = parent
-    return x, y, w, h
-
-
 def write_drc_layer(pages: list, issues: list[Issue]) -> int:
     """Remplace le calque DRC de chaque page ; renvoie le nombre de surlignages."""
     flagged: dict[str, str] = {}
@@ -198,14 +214,15 @@ def write_drc_layer(pages: list, issues: list[Issue]) -> int:
             if c.id == DRC_LAYER or c.parent == DRC_LAYER:
                 root.remove(c.elem)
         cells = index_cells(model)
-        pins_here = {c.data["wab_pin"]: c for c in cells.values() if c.data.get("wab_type") == "pin"}
+        pins_here = {(c.data.get("wab_pin") or c.data.get("wab_term")): c for c in cells.values()
+                     if c.data.get("wab_type") in ("pin", "terminal")}
         marks = [(ref, pins_here[ref]) for ref in flagged if ref in pins_here]
         if not marks:
             continue
         # calque verrouillé, au-dessus du dessin : on ne peut ni y dessiner ni déplacer les marques
         ET.SubElement(root, "mxCell", {"id": DRC_LAYER, "value": "DRC", "style": "locked=1;", "parent": "0"})
         for ref, cell in marks:
-            x, y, w, h = _abs_xy(cells, cell.id)
+            x, y, w, h = abs_rect(cells, cell.id)
             obj = ET.SubElement(root, "object", {"label": "", "tooltip": flagged[ref], "wab_type": "drc_mark",
                                                  "id": f"wab:drc:{ref}"})
             r = ET.SubElement(obj, "mxCell", {

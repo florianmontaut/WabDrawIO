@@ -1,0 +1,273 @@
+"""Folios A3 : cadre, grille de repérage 1-16 x A-H, cartouche, légende (EF-13).
+
+Un folio est une page draw.io au format A3 paysage. draw.io exporte 1 px pour
+0,72 pt : 1654 x 1169 px donnent exactement un A3 en PDF. Quand les cartes ne
+tiennent pas à l'échelle 1, le folio est dessiné à l'échelle s (page de
+1654*s x 1169*s) et l'export PDF le ramène au format A3.
+
+Le cadre et le cartouche vivent sur un calque « Cartouche » verrouillé, placé
+sous le dessin et régénéré à chaque passage : le dessinateur ne peut pas le
+déplacer par erreur et toute modification du projet (révision, titre) se
+reporte sur tous les folios.
+"""
+from __future__ import annotations
+
+import base64
+import math
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from ..model import Project, TitleBlock
+from .core import Cell, Geometry, style
+
+A3_W, A3_H = 1654, 1169
+COLS, ROWS = 16, 8
+FOLIO_LAYER = "wab:layer:cartouche"
+
+# dimensions à l'échelle 1 (px draw.io)
+MARGIN = 20      # bord de page -> cadre extérieur
+BAND = 22        # bande des repères de grille
+TB_W, TB_H = 640, 200     # cartouche
+LEG_W, LEG_H = 330, 170   # légende
+PAD = 16
+
+
+@dataclass(frozen=True)
+class Rect:
+    x: float
+    y: float
+    w: float
+    h: float
+
+    @property
+    def right(self) -> float:
+        return self.x + self.w
+
+    @property
+    def bottom(self) -> float:
+        return self.y + self.h
+
+    def overlaps(self, o: "Rect", gap: float = 0) -> bool:
+        return not (self.right + gap <= o.x or o.right + gap <= self.x or
+                    self.bottom + gap <= o.y or o.bottom + gap <= self.y)
+
+
+@dataclass(frozen=True)
+class FolioGeometry:
+    s: float
+
+    @property
+    def page(self) -> tuple[float, float]:
+        return A3_W * self.s, A3_H * self.s
+
+    @property
+    def outer(self) -> Rect:
+        m = MARGIN * self.s
+        w, h = self.page
+        return Rect(m, m, w - 2 * m, h - 2 * m)
+
+    @property
+    def inner(self) -> Rect:
+        o, b = self.outer, BAND * self.s
+        return Rect(o.x + b, o.y + b, o.w - 2 * b, o.h - 2 * b)
+
+    @property
+    def title_block(self) -> Rect:
+        i = self.inner
+        return Rect(i.right - TB_W * self.s, i.bottom - TB_H * self.s, TB_W * self.s, TB_H * self.s)
+
+    @property
+    def legend(self) -> Rect:
+        i = self.inner
+        return Rect(i.x, i.bottom - LEG_H * self.s, LEG_W * self.s, LEG_H * self.s)
+
+    @property
+    def work(self) -> Rect:
+        """Zone de dessin : intérieur du cadre, au-dessus de la bande cartouche / légende."""
+        i, p = self.inner, PAD * self.s
+        bottom = min(self.title_block.y, self.legend.y) - p
+        return Rect(i.x + p, i.y + p, i.w - 2 * p, bottom - i.y - p)
+
+    def zone(self, x: float, y: float) -> str:
+        """Repère de grille d'un point : « C4 »."""
+        i = self.inner
+        col = min(COLS, max(1, int((x - i.x) / (i.w / COLS)) + 1))
+        row = min(ROWS - 1, max(0, int((y - i.y) / (i.h / ROWS))))
+        return f"{'ABCDEFGH'[row]}{col}"
+
+
+def needed_scale(sizes: list[tuple[float, float]], minimum: float = 1.0) -> float:
+    """Plus petite échelle (au quart près) pour que chaque dessin tienne dans la zone de dessin."""
+    w1 = FolioGeometry(1).work
+    need = minimum
+    for w, h in sizes:
+        need = max(need, w / w1.w, h / w1.h)
+    return math.ceil(need * 4) / 4
+
+
+def folio_scale_of(model: ET.Element) -> float:
+    try:
+        return float(model.get("pageWidth", A3_W)) / A3_W
+    except ValueError:
+        return 1.0
+
+
+# --------------------------------------------------------------------------
+# Dessin du cadre et du cartouche
+# --------------------------------------------------------------------------
+def _text(cid, value, x, y, w, h, s, size=10, bold=False, align="center", valign="middle",
+          border=True, color=None, fill=None) -> Cell:
+    st = style("rounded=0" if border else "text", html=1, whiteSpace="wrap", fontSize=round(size * s, 1),
+               fontStyle=1 if bold else None, align=align, verticalAlign=valign,
+               spacingLeft=round(4 * s, 1) if align == "left" else None,
+               strokeColor="#000000" if border else "none", fillColor=fill or "none",
+               fontColor=color, strokeWidth=round(0.8 * s, 2) if border else None,
+               connectable=0, editable=0)
+    return Cell(cid, FOLIO_LAYER, value, st, Geometry(x, y, w, h))
+
+
+def _logo_cell(cid: str, path: str, r: Rect) -> Optional[Cell]:
+    p = Path(path)
+    if not p.is_file():
+        return None
+    kind = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "svg": "svg+xml"}.get(p.suffix.lower().lstrip("."))
+    if not kind:
+        return None
+    data = base64.b64encode(p.read_bytes()).decode("ascii")
+    # draw.io attend « data:image/png,<base64> » (sans « ;base64 » : le « ; » casserait le style)
+    st = f"shape=image;imageAspect=1;aspect=fixed;image=data:image/{kind},{data};connectable=0;editable=0;"
+    return Cell(cid, FOLIO_LAYER, "", st, Geometry(r.x, r.y, r.w, r.h))
+
+
+def folio_cells(g: FolioGeometry, project: Project, page_name: str, folio: int, total: int,
+                key: str, tb: Optional[TitleBlock] = None) -> list[Cell]:
+    s = g.s
+    tb = tb or project.title_block
+    cid = lambda n: f"wab:folio:{key}:{n}"
+    out: list[Cell] = []
+    o, i = g.outer, g.inner
+    frame = style("rounded=0", fillColor="none", strokeColor="#000000", connectable=0, editable=0)
+    # rectangle invisible aux dimensions de la page : l'export PDF, qui recadre sur le
+    # contenu, produit alors exactement le format A3
+    pw, ph = g.page
+    out.append(Cell(cid("page"), FOLIO_LAYER, "", style("rounded=0", fillColor="none", strokeColor="none",
+                                                        connectable=0, editable=0), Geometry(0, 0, pw, ph)))
+    out.append(Cell(cid("outer"), FOLIO_LAYER, "", style(frame, strokeWidth=round(1.5 * s, 2)), Geometry(o.x, o.y, o.w, o.h)))
+    out.append(Cell(cid("inner"), FOLIO_LAYER, "", style(frame, strokeWidth=round(1 * s, 2)), Geometry(i.x, i.y, i.w, i.h)))
+
+    # grille : n° de colonnes en haut / en bas, lettres de rangées à gauche / à droite
+    cw, rh, b = i.w / COLS, i.h / ROWS, BAND * s
+    for c in range(COLS):
+        for side, y in (("t", o.y), ("b", i.bottom)):
+            out.append(_text(cid(f"col{side}{c + 1}"), str(c + 1), i.x + c * cw, y, cw, b, s, 10))
+    for r in range(ROWS):
+        for side, x in (("l", o.x), ("r", i.right)):
+            out.append(_text(cid(f"row{side}{r}"), "ABCDEFGH"[r], x, i.y + r * rh, b, rh, s, 10))
+
+    # cartouche
+    t = g.title_block
+    u = lambda v: v * s
+    out.append(Cell(cid("tb"), FOLIO_LAYER, "", style(frame, fillColor="#FFFFFF", strokeWidth=round(1.2 * s, 2)),
+                    Geometry(t.x, t.y, t.w, t.h)))
+    # révisions (la plus récente en haut), 3 lignes + en-tête
+    cols = [("Rév.", 40), ("Date", 80), ("Modification", 440), ("Auteur", 80)]
+    x = t.x
+    for k, (name, w) in enumerate(cols):
+        out.append(_text(cid(f"revh{k}"), name, x, t.y, u(w), u(18), s, 9, bold=True, fill="#F2F2F2"))
+        x += u(w)
+    revs = list(reversed(tb.revisions))[:3]
+    for r in range(3):
+        rv = revs[r] if r < len(revs) else None
+        vals = [rv.rev, rv.date, rv.description, rv.author] if rv else ["", "", "", ""]
+        x = t.x
+        for k, (_, w) in enumerate(cols):
+            out.append(_text(cid(f"rev{r}_{k}"), vals[k], x, t.y + u(18 + 16 * r), u(w), u(16), s, 9,
+                             align="left" if k == 2 else "center"))
+            x += u(w)
+    y0 = t.y + u(66)
+    lower = t.h - u(66)
+    # colonne gauche : société (+ logo) puis visa
+    company = "<br>".join(tb.company) or "&nbsp;"
+    out.append(_text(cid("company"), company, t.x, y0, u(220), lower - u(48), s, 8, align="left", valign="top"))
+    if tb.logo:
+        logo = _logo_cell(cid("logo"), tb.logo, Rect(t.x + u(150), y0 + u(4), u(64), u(36)))
+        if logo:
+            out.append(logo)
+    for k, (lab, val) in enumerate((("Dessiné", tb.drawn), ("Vérifié", tb.checked), ("Approuvé", tb.approved))):
+        yy = t.y + t.h - u(48) + u(16) * k
+        out.append(_text(cid(f"visa{k}l"), lab, t.x, yy, u(70), u(16), s, 8, align="left", fill="#F2F2F2"))
+        out.append(_text(cid(f"visa{k}v"), val, t.x + u(70), yy, u(80), u(16), s, 8))
+        out.append(_text(cid(f"visa{k}d"), tb.date if k == 0 else "", t.x + u(150), yy, u(70), u(16), s, 8))
+    # colonne centrale : titre, sous-titre, nom du folio, n° de plan
+    title = f"<b>{tb.title or project.title}</b>"
+    if tb.subtitle:
+        title += f"<br>{tb.subtitle}"
+    title += f"<br><i>{page_name}</i>"
+    out.append(_text(cid("title"), title, t.x + u(220), y0, u(300), lower - u(48), s, 13))
+    out.append(_text(cid("number"), tb.drawing_number or project.id, t.x + u(220), t.y + t.h - u(48), u(300), u(48),
+                     s, 18, bold=True))
+    # colonne droite : folio, format
+    out.append(_text(cid("foliol"), "Folio", t.x + u(520), y0, u(120), u(20), s, 8, fill="#F2F2F2"))
+    out.append(_text(cid("folio"), f"{folio} / {total}", t.x + u(520), y0 + u(20), u(120), lower - u(68), s, 18, bold=True))
+    fmt = "A3" + (f" - échelle {1 / s:.2g}" if s != 1 else "")
+    out.append(_text(cid("format"), fmt, t.x + u(520), t.y + t.h - u(48), u(120), u(48), s, 9))
+
+    # légende : catégories de liaisons + surlignage DRC
+    lg = g.legend
+    out.append(Cell(cid("leg"), FOLIO_LAYER, "", style(frame, fillColor="#FFFFFF"), Geometry(lg.x, lg.y, lg.w, lg.h)))
+    out.append(_text(cid("legt"), "<b>Légende</b>", lg.x, lg.y, lg.w, u(18), s, 9, border=False, align="left"))
+    rows = [(c.stroke_color, c.stroke_width, c.dashed, f"{c.label} : {c.numbers[0]}-{c.numbers[1]}")
+            for c in project.categories]
+    step = min(u(18), (lg.h - u(22)) / max(len(rows) + 1, 1))
+    for k, (color, width, dashed, label) in enumerate(rows):
+        yy = lg.y + u(20) + step * k
+        out.append(Cell(cid(f"legl{k}"), FOLIO_LAYER, "",
+                        style("line", strokeColor=color, strokeWidth=round(width * s, 2),
+                              dashed=1 if dashed else None, connectable=0, editable=0),
+                        Geometry(lg.x + u(8), yy + step / 2 - 1, u(46), 2)))
+        out.append(_text(cid(f"legx{k}"), label, lg.x + u(60), yy, lg.w - u(64), step, s, 8, border=False, align="left"))
+    yy = lg.y + u(20) + step * len(rows)
+    out.append(Cell(cid("legdrc"), FOLIO_LAYER, "",
+                    style("rounded=0", fillColor="#FF0000", opacity=35, strokeColor="#FF0000", connectable=0, editable=0),
+                    Geometry(lg.x + u(8), yy + step * 0.2, u(46), step * 0.6)))
+    out.append(_text(cid("legdrcx"), "Broche en erreur (calque DRC, non imprimé)", lg.x + u(60), yy,
+                     lg.w - u(64), step, s, 8, border=False, align="left"))
+    return out
+
+
+def document_of(page_name: str) -> str:
+    """Chaque type de folio forme un document : câblage (ex. 586654), synoptique (ex. 586652)."""
+    return "synoptic" if page_name.startswith("Synoptique") else "wiring"
+
+
+def apply_folios(pages: list, project: Project, scale: float) -> int:
+    """(Re)dessine cadre + cartouche sur chaque page, au format A3 x scale.
+    Les folios sont numérotés par document (câblage d'un côté, synoptique de l'autre)."""
+    g = FolioGeometry(scale)
+    pw, ph = g.page
+    docs: dict[str, list[str]] = {}
+    for name, _ in pages:
+        docs.setdefault(document_of(name), []).append(name)
+    for name, model in pages:
+        doc = document_of(name)
+        n, total = docs[doc].index(name) + 1, len(docs[doc])
+        tb = project.synoptic_title_block if doc == "synoptic" and project.synoptic_title_block else project.title_block
+        model.set("pageWidth", f"{pw:g}")
+        model.set("pageHeight", f"{ph:g}")
+        model.set("pageScale", "1")
+        root = model.find("root")
+        for child in list(root):
+            cell = child if child.tag == "mxCell" else child.find("mxCell")
+            cid = child.get("id")
+            if cid == FOLIO_LAYER or (cell is not None and cell.get("parent") == FOLIO_LAYER):
+                root.remove(child)
+        # calque sous le dessin : inséré avant le calque par défaut « 1 »
+        idx = next((k for k, c in enumerate(root) if c.get("id") == "1"), len(root))
+        elems = [ET.Element("mxCell", {"id": FOLIO_LAYER, "value": "Cartouche", "style": "locked=1;", "parent": "0"})]
+        key = f"{doc[0]}{n}"
+        elems += [c.to_xml() for c in folio_cells(g, project, name, n, total, key, tb)]
+        for k, e in enumerate(elems):
+            root.insert(idx + k, e)
+    return len(pages)

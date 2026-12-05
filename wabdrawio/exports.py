@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .drawio.wires import category_of, conn_of, split_pin
-from .drc import Issue, index_plan, lib_pin, run_drc, signal_name
+from .drc import Issue, index_plan, is_terminal, lib_pin, run_drc, signal_name
 from .model import Library, Project
 from .xlsx import write_xlsx
 
@@ -57,6 +57,9 @@ def connector_rows(pages: list, lib: Library, project: Project) -> list[list]:
         for end in (w.a, w.b):
             if not end:
                 continue
+            if is_terminal(end):
+                used.setdefault(end, set()).add(end)
+                continue
             pins = used.setdefault(conn_of(end), set())
             p = lib_pin(lib, idx, end)
             if ribbon and p is not None:  # une nappe 1:1 câble toutes les broches du connecteur
@@ -67,6 +70,9 @@ def connector_rows(pages: list, lib: Library, project: Project) -> list[list]:
                 pins.add(end)
     rows = []
     for ref in sorted(used):
+        if is_terminal(ref) and ref in idx.terminals:
+            rows.append([ref, "", idx.terminals[ref], "Borne externe", 1, len(used[ref]), "", ""])
+            continue
         inst, cref, _ = split_pin(ref + "/x")
         board = lib.boards.get(idx.instances.get(inst, ""))
         conn = board.connector(cref) if board else None

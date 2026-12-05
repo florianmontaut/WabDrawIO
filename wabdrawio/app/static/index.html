@@ -37,6 +37,8 @@
   td, th { padding:2px 8px 2px 0; text-align:left; vertical-align:top; }
   th { color:var(--quiet); font-weight:600; position:sticky; top:22px; background:#fff; }
   .cats { font-size:11.5px; color:var(--quiet); }
+  #files { font-size:11.5px; margin-top:6px; }
+  #files div { display:flex; gap:6px; align-items:center; margin-top:4px; word-break:break-all; }
   .cats span { display:inline-block; width:18px; height:3px; vertical-align:middle; margin-right:6px; }
 </style>
 </head>
@@ -45,6 +47,15 @@
   <aside>
     <h1>WABdrawio</h1>
     <div class="plan" id="plan">…</div>
+    <h2>Plan</h2>
+    <div class="row">
+      <button id="btn-build" title="Pose les cartes et bornes du projet manquantes, régénère les autres en place, met à jour les cartouches">Régénérer le plan</button>
+    </div>
+    <div class="row">
+      <button id="btn-pdf-w" title="Folios de câblage en PDF A3 (sans le calque DRC)">PDF câblage</button>
+      <button id="btn-pdf-s" title="Folios de synoptique en PDF A3">PDF synoptique</button>
+    </div>
+    <div id="files"></div>
     <h2>Fils</h2>
     <div class="row">
       <button id="btn-number" title="Numérote les fils sans numéro, applique le style de catégorie, pose les renvois">Numéroter</button>
@@ -72,7 +83,7 @@ const frame = document.getElementById('drawio');
 const $ = id => document.getElementById(id);
 let lastXml = null;
 
-frame.src = '/drawio/index.html?embed=1&proto=json&configure=1&spin=1&stealth=1&lang=fr&saveAndExit=0&noExitBtn=1&libraries=1&libs=wabfils;wabcartes';
+frame.src = '/drawio/index.html?embed=1&proto=json&configure=1&spin=1&stealth=1&lang=fr&saveAndExit=0&noExitBtn=1&libraries=1&libs=wabfils;wabcartes;electrical';
 
 // sections WABdrawio (modèles de fils par catégorie + cartes) dans la barre de formes de draw.io
 async function configure() {
@@ -160,10 +171,31 @@ $('btn-number').addEventListener('click', () => action('/api/number', null, r =>
   status(msg, r.exhausted.length ? 'err' : '');
 }));
 $('btn-check').addEventListener('click', () => action('/api/check', null, r => status(`${r.marks} broche(s) surlignée(s) sur le calque DRC`)));
+function produced(label, path) {
+  const div = document.createElement('div');
+  div.innerHTML = `<button class="small">Ouvrir</button><span>${esc(label)} : ${esc(path.split(/[\\/]/).pop())}</span>`;
+  div.querySelector('button').addEventListener('click', () => api('/api/open', {path}).catch(e => status(e.message, 'err')));
+  $('files').prepend(div);
+  while ($('files').children.length > 4) $('files').lastChild.remove();
+}
+
 $('btn-export').addEventListener('click', async () => {
-  try { const r = await api('/api/export', {xml:lastXml}); status('Liste des fils écrite :\n' + r.path); }
+  try { const r = await api('/api/export', {xml:lastXml}); status('Liste des fils écrite'); produced('Liste des fils', r.path); }
   catch (e) { status(e.message, 'err'); }
 });
+
+async function exportPdf(doc, label) {
+  status(`Export ${label} en cours…`);
+  try { const r = await api('/api/pdf', {xml:lastXml, document:doc}, 300000); status(`${label} écrit`); produced(label, r.path); }
+  catch (e) { status(e.message, 'err'); }
+}
+$('btn-pdf-w').addEventListener('click', () => exportPdf('wiring', 'PDF câblage'));
+$('btn-pdf-s').addEventListener('click', () => exportPdf('synoptic', 'PDF synoptique'));
+$('btn-build').addEventListener('click', () => action('/api/build', null, r => {
+  let msg = `${r.folios} folio(s) A3, échelle ${r.scale} ; ${r.placed} élément(s) posé(s)`;
+  if (r.warnings.length) msg += '\n' + r.warnings.join('\n');
+  status(msg, r.warnings.length ? 'warn' : '');
+}));
 
 async function insertBoard(id, view) {
   const instance = document.querySelector(`[data-inst="${id}"]`).value.trim();
@@ -172,7 +204,8 @@ async function insertBoard(id, view) {
     reload(r.xml);
     showDrc(r);
     const rep = r.report;
-    status(`${rep.replaced ? 'Carte régénérée' : 'Carte ajoutée'} sur la page « ${rep.page} »` +
+    status(`${rep.replaced ? 'Carte régénérée' : 'Carte ajoutée'} sur le folio « ${rep.page} »` +
+           (rep.oversize ? ' — trop grande pour un folio à cette échelle' : '') +
            (rep.orphan_wires.length ? ` — ${rep.orphan_wires.length} fil(s) orphelin(s)` : ''),
            rep.orphan_wires.length ? 'err' : '');
   } catch (e) { status(e.message, 'err'); }

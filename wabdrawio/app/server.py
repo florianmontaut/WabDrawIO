@@ -13,6 +13,7 @@ import argparse
 import gzip
 import json
 import mimetypes
+import os
 import socket
 import sys
 import threading
@@ -24,7 +25,9 @@ from urllib.parse import unquote, urlparse
 
 from ..drawio.board import draw_board_detailed, draw_board_simplified
 from ..drawio.core import graph_model, mxfile, read_models, to_string
-from ..drawio.merge import merge_board_into_pages
+from ..drawio.layout import place
+from ..pdf import export_pdf
+from ..plan import build_plan, finish, plan_scale
 from ..drawio.mxlibrary import build_library, drawio_config_libraries
 from ..drawio.wires import category_of, number_wires, set_wire_signal
 from ..drc import index_plan, run_drc, signal_name, write_drc_layer
@@ -63,8 +66,8 @@ class AppState:
         self.lock = threading.Lock()
         if not plan.exists():
             plan.parent.mkdir(parents=True, exist_ok=True)
-            plan.write_text(to_string(mxfile([(PAGES["detailed"], graph_model([])),
-                                               (PAGES["simplified"], graph_model([]))])),
+            plan.write_text(to_string(mxfile([("Câblage 1", graph_model([])),
+                                               ("Synoptique 1", graph_model([]))])),
                             encoding="utf-8")
 
     def library(self):
@@ -203,12 +206,41 @@ def make_handler(state: AppState):
                         else:
                             d = draw_board_simplified(board, instance)
                         pages = read_models(state.plan)
-                        rep = merge_board_into_pages(pages, d, PAGES[view])
-                        state.plan.write_text(to_string(mxfile(pages)), encoding="utf-8")
+                        project = state.project()
+                        scale = plan_scale(pages, lib, project)
+                        pl = place(pages, d, "wiring" if view == "detailed" else "synoptic", scale)
+                        finish(pages, project, scale)
+                        state.write(pages)
                         out = state.drc()
-                        out.update({"xml": state.plan.read_text(encoding="utf-8"),
-                                    "report": rep.__dict__})
+                        report = dict(pl.report.__dict__, page=pl.page, oversize=pl.oversize)
+                        out.update({"xml": state.plan.read_text(encoding="utf-8"), "report": report})
                         return self._json(out)
+                    # ---- J3 : plan complet, PDF, ouverture des fichiers produits
+                    if p == "/api/build":
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        pages = read_models(state.plan)
+                        rep = build_plan(pages, state.library(), state.project())
+                        state.write(pages)
+                        out = state.drc()
+                        out.update({"xml": state.plan.read_text(encoding="utf-8"), "scale": rep.scale,
+                                    "folios": len(pages), "warnings": rep.warnings,
+                                    "placed": sum(not pl.report.replaced for _, pl in rep.placed)})
+                        return self._json(out)
+                    if p == "/api/pdf":
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        doc = data.get("document")  # wiring | synoptic | None
+                        suffix = {"wiring": "_cablage", "synoptic": "_synoptique"}.get(doc or "", "")
+                        target = state.plan.with_name(state.plan.stem + suffix + ".pdf")
+                        export_pdf(state.plan, target, document=doc)
+                        return self._json({"path": str(target)})
+                    if p == "/api/open":  # ouvre un fichier produit (PDF, Excel) avec l'application du poste
+                        target = Path(data["path"]).resolve()
+                        if target.parent != state.plan.resolve().parent or target.suffix.lower() not in (".pdf", ".xlsx"):
+                            raise PermissionError("seuls les PDF / Excel produits à côté du plan peuvent être ouverts")
+                        os.startfile(str(target))  # noqa: S606 - action locale déclenchée par l'utilisateur
+                        return self._json({"opened": str(target)})
                     # ---- J2 : fils
                     if p in ("/api/number", "/api/check", "/api/signal", "/api/export") and data.get("xml"):
                         state.save(data["xml"])

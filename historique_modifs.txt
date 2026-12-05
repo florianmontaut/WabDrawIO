@@ -2,3 +2,4 @@
 #04/06/2026: création du projet
 #05/12/2026: J1 - nouveau socle : modèle YAML, générateur draw.io (5 formes, vues carte, mxlibrary), relecture des fils, régénération sans perte, application draw.io intégré. Ancien code PyQt retiré, prototype archivé dans samples/prototype.
 #05/12/2026: J2 - projet et catégories de fils, import CSV/Excel, numérotation et renvois des fils tracés, DRC avec calque de surlignage et choix du signal, liste des fils / nomenclature Excel, sections Fils et Cartes dans draw.io intégré, serveur local fiabilisé (file d attente, fermeture douce, gzip).
+#05/12/2026: J3 - folios A3 (cadre, grille 1-16 x A-H, cartouche, légende), deux documents câblage / synoptique, placement automatique et régénération multi-folios, bornes externes, renvois de folio appariés avec zone, export PDF A3 via draw.io desktop.

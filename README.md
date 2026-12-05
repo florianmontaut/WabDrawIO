@@ -73,13 +73,42 @@ python -m wabdrawio import export_cao.csv --board 586675 --col-connector RefDes 
 - **Import** CSV / Excel (sans dépendance) : colonnes au choix, filtre sur les
   repères, rapport des broches ajoutées / supprimées / renommées.
 
+### Folios, cartouche, PDF (J3)
+
+```powershell
+python -m wabdrawio plan --project local_data/projects/ami.yaml         # folios A3 + cartouche, régénération en place
+python -m wabdrawio pdf  --project local_data/projects/ami.yaml --document wiring    # PDF du câblage
+python -m wabdrawio pdf  --project local_data/projects/ami.yaml --document synoptic  # PDF du synoptique
+```
+
+- **Folios A3** : chaque page du plan est un folio A3 paysage avec cadre, grille
+  de repérage 1–16 × A–H, cartouche et légende, sur un calque « Cartouche »
+  verrouillé. Si une carte ne tient pas à l'échelle 1, tous les folios sont
+  dessinés à l'échelle s (calculée, ou `folio_scale` du projet) et le PDF est
+  ramené au format A3.
+- **Deux documents** dans un même fichier : folios « Câblage n » (cartouche
+  `title_block`) et « Synoptique n » (cartouche `synoptic_title_block`),
+  numérotés séparément.
+- **Régénération** : une carte déjà dans le plan est régénérée à sa place, même
+  si le dessinateur l'a déplacée sur un autre folio ; une nouvelle carte est
+  posée au premier emplacement libre, un folio est ajouté si besoin.
+- **Bornes externes** (`terminals` du projet : X1…, PE) : extrémités de fil
+  valides, posées sur le câblage et/ou le synoptique.
+- **Renvois de folio** : un fil qui change de folio se trace en deux moitiés
+  terminées chacune par un renvoi (section « Fils » de draw.io) de même
+  libellé. Elles forment un seul fil : même numéro, renvois
+  « 201 - CPU-P105 (f2/A4) » près de la broche et « 201 → f2/A4 » près du renvoi.
+- **PDF** par draw.io desktop en ligne de commande (`WAB_DRAWIO` pour un chemin
+  particulier), sans le calque DRC.
+
 ## Organisation
 
 | Dossier | Contenu |
 | --- | --- |
 | `wabdrawio/model.py` | Modèle : `ConnectorType`, `BoardType`, `BoardConnector`, `Pin`, `PinLayout`, `Project`, `WireCategory` |
-| `wabdrawio/drawio/` | XML draw.io : connecteurs (5 formes), vues carte, bibliothèque, relecture, régénération, fils |
+| `wabdrawio/drawio/` | XML draw.io : connecteurs (5 formes), vues carte, bibliothèque, relecture, régénération, fils, folios, placement, bornes |
 | `wabdrawio/drc.py` | Contrôles du plan et calque DRC |
+| `wabdrawio/plan.py`, `pdf.py` | Construction / régénération d'un plan de projet, export PDF |
 | `wabdrawio/exports.py`, `xlsx.py` | Liste des fils, nomenclature (Excel, sans dépendance) |
 | `wabdrawio/importers.py` | Import de brochages CSV / Excel |
 | `wabdrawio/app/` | Serveur local 127.0.0.1 + page hôte draw.io embarqué + fenêtre Qt |

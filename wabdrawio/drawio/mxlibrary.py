@@ -16,6 +16,7 @@ from ..model import Library, Project
 from .board import draw_board_detailed, draw_board_simplified
 from .connector import Render, draw_connector
 from .core import compress, graph_model
+from .terminals import offpage_template_cells
 
 
 def _entry(title: str, cells, w: float, h: float) -> dict:
@@ -38,6 +39,7 @@ def wire_template_entries(project: Project) -> list[dict]:
         ET.SubElement(g, "mxPoint", {"x": "120", "y": "10", "as": "targetPoint"})
         entries.append({"xml": compress(ET.tostring(model, encoding="unicode")), "w": 120, "h": 20,
                         "title": f"{cat.label} ({cat.numbers[0]}-{cat.numbers[1]})"})
+    entries.append(_entry("Renvoi de folio (même libellé sur les deux folios)", offpage_template_cells(), 30, 30))
     return entries
 
 

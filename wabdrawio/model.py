@@ -212,6 +212,34 @@ class BoardInstance(BaseModel):
     instance: str                         # préfixe de repère : OF1, INV2
 
 
+class Revision(BaseModel):
+    rev: str
+    date: str = ""
+    description: str = ""
+    author: str = ""
+
+
+class TitleBlock(BaseModel):
+    """Contenu du cartouche (identique sur tous les folios, sauf le n° de folio)."""
+    drawing_number: str = ""              # « U A586654 »
+    title: str = ""                       # « AMI Wiring Diagram »
+    subtitle: str = ""                    # « Autonomous Modular Inverter »
+    company: list[str] = Field(default_factory=list)   # lignes : raison sociale, adresse…
+    logo: Optional[str] = None            # image PNG/SVG locale, facultative
+    drawn: str = ""
+    checked: str = ""
+    approved: str = ""
+    date: str = ""
+    revisions: list[Revision] = Field(default_factory=list)
+
+
+class Terminal(BaseModel):
+    """Organe externe à un seul point : borne X1, goujon PE…"""
+    id: str                               # X1
+    label: str = ""                       # « +HV »
+    page: str = "wiring"                  # wiring | synoptic | both
+
+
 class Project(BaseModel):
     id: str
     title: str = ""
@@ -219,7 +247,12 @@ class Project(BaseModel):
     default_category: str = "signal"
     categories: list[WireCategory] = Field(default_factory=list)
     instances: list[BoardInstance] = Field(default_factory=list)
+    terminals: list[Terminal] = Field(default_factory=list)
     signals: dict[str, str] = Field(default_factory=dict)  # nom projet : {"LV-P1/7": "BTMU_OK"}
+    title_block: TitleBlock = Field(default_factory=TitleBlock)
+    # le synoptique est un document distinct (ex. 586652) : son cartouche, à défaut celui du câblage
+    synoptic_title_block: Optional[TitleBlock] = None
+    folio_scale: Optional[float] = None   # None = calculée pour que la plus grande carte tienne
 
     @model_validator(mode="after")
     def _check(self) -> "Project":
