@@ -15,6 +15,7 @@ Règles :
   E renvoi_orphelin      renvoi de folio sans moitié correspondante
   E renvoi_multiple      plus de deux moitiés sur le même libellé de renvoi
   E renvoi_numeros       les deux moitiés d'un fil portent des numéros différents
+  E fil_inter_folio      fil rattaché à une broche d'un autre folio (à remplacer par des renvois)
 
 Un écart de signal est tranché en renseignant `wab_signal` sur le fil (un des
 deux noms, ou « * » pour accepter l'écart). Les broches en cause sont
@@ -26,9 +27,10 @@ import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from typing import Optional
 
+from .drawio.folio import clear_layer
 from .drawio.reader import CellInfo, abs_rect, index_cells
 from .drawio.wires import (PairingIssue, PlanWire, category_of, conn_of, is_wiring_page, logical_wires,
-                           plan_wires, split_pin)
+                           pin_ids, plan_wires, split_pin)
 from .model import Library, Pin, PinKind, Project
 
 DRC_LAYER = "wab:layer:drc"
@@ -65,6 +67,7 @@ def is_terminal(ref: Optional[str]) -> bool:
 def index_plan(pages: list) -> PlanIndex:
     idx = PlanIndex()
     halves = []
+    everywhere = pin_ids(pages)
     for name, model in pages:
         cells = index_cells(model)
         for c in cells.values():
@@ -75,7 +78,7 @@ def index_plan(pages: list) -> PlanIndex:
             elif c.data.get("wab_type") == "terminal":
                 idx.terminals[c.data["wab_term"]] = c.data.get("signal_board", c.data["wab_term"])
         if is_wiring_page(name):
-            halves += plan_wires(name, cells)
+            halves += plan_wires(name, cells, everywhere)
     idx.wires, idx.pairing = logical_wires(halves)
     return idx
 
@@ -110,6 +113,13 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
                                  f"({', '.join(str(h.number) for h in pi.halves)})"}[pi.code]
         issues.append(Issue("E", pi.code, msg, pi.halves[0].page, pi.halves[0].id,
                             [e for h in pi.halves for e in (h.a, h.b) if e]))
+
+    for w in idx.wires:
+        if any(getattr(h, "cross_page", False) for h in (w.halves or [w])):
+            issues.append(Issue("E", "fil_inter_folio",
+                                f"Fil {w.number or w.id} : rattaché à une broche d'un autre folio ; "
+                                f"tracer deux moitiés avec des renvois de folio", w.page, w.id,
+                                [p for p in (w.a, w.b) if p]))
 
     numbers: dict[int, list[PlanWire]] = {}
     pin_use: dict[str, list[PlanWire]] = {}
@@ -209,10 +219,7 @@ def write_drc_layer(pages: list, issues: list[Issue]) -> int:
     count = 0
     for name, model in pages:
         root = model.find("root")
-        cells = index_cells(model)
-        for c in list(cells.values()):
-            if c.id == DRC_LAYER or c.parent == DRC_LAYER:
-                root.remove(c.elem)
+        clear_layer(root, DRC_LAYER, "wab:drc:")
         cells = index_cells(model)
         pins_here = {(c.data.get("wab_pin") or c.data.get("wab_term")): c for c in cells.values()
                      if c.data.get("wab_type") in ("pin", "terminal")}

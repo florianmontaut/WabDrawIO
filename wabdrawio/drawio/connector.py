@@ -94,17 +94,18 @@ def layout_rows(conn: BoardConnector) -> list[list[Slot]]:
     raise ValueError(f"style inconnu {lay.style}")
 
 
-def column_widths(rows: list[list[Slot]]) -> list[int]:
+def column_widths(rows: list[list[Slot]], k: float = 1.0) -> list[float]:
+    """Largeurs de colonnes ; k = taille d'affichage des connecteurs (1 = 100 %)."""
     if not rows:
-        return [NUM_W, 80]
+        return [round(NUM_W * k), round(80 * k)]
     widths = []
     for j in range(len(rows[0])):
         if any(r[j].role == "num" for r in rows):
-            widths.append(NUM_W)
+            widths.append(round(NUM_W * k))
         else:
             longest = max((len(r[j].pin.name) for r in rows if r[j].pin), default=4)
-            # ~7.6 px par caractère en 11 pt (majuscules), + marges
-            widths.append(max(70, int(longest * 7.6) + 18))
+            # ~7.6 px par caractère en 11 px (majuscules), + marges
+            widths.append(round(max(70, longest * 7.6 + 18) * k))
     return widths
 
 
@@ -141,12 +142,16 @@ class ConnectorDrawing:
 
 def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
                    x: float = 0, y: float = 0, parent: str = "1",
-                   render: Render = "ports") -> ConnectorDrawing:
+                   render: Render = "ports", k: float = 1.0) -> ConnectorDrawing:
+    """k : taille d'affichage (hauteur de ligne, colonnes, polices), réglable par l'utilisateur
+    pour libérer de la place à la symbolique de l'équipement autour des connecteurs."""
     rows = layout_rows(conn)
-    widths = column_widths(rows)
+    widths = column_widths(rows, k)
+    row_h, head_h, cap_h = round(ROW_H * k, 1), round(HEADER_H * k, 1), round(CAPTION_H * k, 1)
+    font = round(FONT * k, 1)
     table_w = sum(widths)
-    table_h = HEADER_H + ROW_H * len(rows)
-    total_h = table_h + CAPTION_H
+    table_h = head_h + row_h * len(rows)
+    total_h = table_h + cap_h
     ref = f"{instance}-{conn.ref}"
 
     group_id = make_id("conn", instance, conn.ref)
@@ -164,20 +169,21 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
     if render == "table":
         cells.append(Cell(
             id=head_id, parent=group_id, value=ref,
-            style=style("shape=table", startSize=HEADER_H, container=1, collapsible=0,
-                        childLayout="tableLayout", fontStyle=1, fontSize=12,
+            style=style("shape=table", startSize=head_h, container=1, collapsible=0,
+                        childLayout="tableLayout", fontStyle=1, fontSize=round(12 * k, 1),
                         fillColor="#DAE8FC", strokeColor="#000000", html=1),
             geometry=Geometry(0, 0, table_w, table_h)))
     else:
         cells.append(Cell(
             id=head_id, parent=group_id, value=ref,
-            style=style("swimlane", startSize=HEADER_H, container=1, collapsible=0,
-                        fontStyle=1, fontSize=12, fillColor="#DAE8FC", swimlaneFillColor="#FFFFFF",
-                        strokeColor="#000000", html=1, childLayout=None, connectable=0),
+            style=style("swimlane", startSize=head_h, container=1, collapsible=0,
+                        fontStyle=1, fontSize=round(12 * k, 1), fillColor="#DAE8FC", swimlaneFillColor="#FFFFFF",
+                        strokeColor="#000000", html=1, childLayout=None, connectable=0,
+                        movable=0, resizable=0, deletable=0),
             geometry=Geometry(0, 0, table_w, table_h)))
 
     for i, row in enumerate(rows):
-        row_y = HEADER_H + i * ROW_H
+        row_y = head_h + i * row_h
         row_parent = head_id
         if render == "table":
             row_id = make_id("row", instance, conn.ref, str(i))
@@ -187,14 +193,15 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
                             swimlaneBody=0, strokeColor="inherit", top=0, left=0, bottom=0,
                             right=0, collapsible=0, dropTarget=0, fillColor="none",
                             points="[[0,0.5],[1,0.5]]", portConstraint="eastwest"),
-                geometry=Geometry(0, row_y, table_w, ROW_H)))
+                geometry=Geometry(0, row_y, table_w, row_h)))
             row_parent = row_id
 
         cx = 0
         for j, slot in enumerate(row):
             w = widths[j]
             gx, gy = (cx, 0) if render == "table" else (cx, row_y)
-            common = dict(html=1, whiteSpace="wrap", overflow="hidden", fontSize=FONT,
+            common = dict(html=1, whiteSpace="wrap", overflow="hidden", fontSize=font,
+                          movable=0, resizable=0, deletable=0, editable=0,
                           fontColor=_font_color(slot.pin), strokeColor="inherit")
             if render == "table":
                 base = style("shape=partialRectangle", fillColor="none", top=0, left=0,
@@ -209,7 +216,7 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
                     id=make_id("pin", instance, conn.ref, pin.n), parent=row_parent, value=pin.n,
                     style=style(base, connectable=1, align="center", fontStyle=1,
                                 points=port, portConstraint="eastwest" if render == "table" else None),
-                    geometry=Geometry(gx, gy, w, ROW_H),
+                    geometry=Geometry(gx, gy, w, row_h),
                     data=_pin_data(instance, conn, pin)))
             elif slot.role == "name":
                 pin = slot.pin
@@ -217,12 +224,12 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
                 cells.append(Cell(
                     id=make_id("pinname", instance, conn.ref, pin.n), parent=row_parent,
                     value=pin.name,
-                    style=style(base, connectable=0, align=align, spacingLeft=4, spacingRight=4),
-                    geometry=Geometry(gx, gy, w, ROW_H)))
+                    style=style(base, connectable=0, align=align, spacingLeft=round(4 * k, 1), spacingRight=round(4 * k, 1)),
+                    geometry=Geometry(gx, gy, w, row_h)))
             else:
                 cells.append(Cell(
                     id=make_id("blank", instance, conn.ref, f"{i}_{j}"), parent=row_parent,
-                    style=style(base, connectable=0), geometry=Geometry(gx, gy, w, ROW_H)))
+                    style=style(base, connectable=0), geometry=Geometry(gx, gy, w, row_h)))
             cx += w
 
     caption = ctype.label
@@ -230,8 +237,8 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
         caption += f"<br><i>{conn.function}</i>"
     cells.append(Cell(
         id=make_id("caption", instance, conn.ref), parent=group_id, value=caption,
-        style=style("text", html=1, align="center", verticalAlign="top", fontSize=10,
-                    whiteSpace="wrap", connectable=0),
-        geometry=Geometry(0, table_h + 2, table_w, CAPTION_H - 2)))
+        style=style("text", html=1, align="center", verticalAlign="top", fontSize=round(10 * k, 1),
+                    whiteSpace="wrap", connectable=0, movable=0, resizable=0, deletable=0),
+        geometry=Geometry(0, table_h + 2, table_w, cap_h - 2)))
 
     return ConnectorDrawing(cells, table_w, total_h, group_id)

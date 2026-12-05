@@ -106,6 +106,7 @@ class PlanWire:
     off_a: Optional[str] = None      # libellé du renvoi de folio côté source
     off_b: Optional[str] = None
     halves: list["PlanWire"] = field(default_factory=list, repr=False)  # fil logique : ses moitiés
+    cross_page: bool = False         # extrémité sur un autre folio (incohérent pour draw.io)
 
     @property
     def complete(self) -> bool:
@@ -119,19 +120,46 @@ def _offpage_key(cells: dict[str, CellInfo], cid: Optional[str]) -> Optional[str
     return None
 
 
-def plan_wires(page: str, cells: dict[str, CellInfo]) -> list[PlanWire]:
-    """Arêtes de la page reliées à une broche, une borne ou un renvoi (moitiés non appariées)."""
+def plan_wires(page: str, cells: dict[str, CellInfo],
+               elsewhere: Optional[dict[str, str]] = None) -> list[PlanWire]:
+    """Arêtes de la page reliées à une broche, une borne ou un renvoi (moitiés non appariées).
+    elsewhere : {id de cellule: broche} des autres folios, pour résoudre une extrémité
+    rattachée par erreur à une broche qui n'est plus sur ce folio (marquée `cross_page`)."""
     out = []
     for c in cells.values():
         if not c.edge or is_end_label(c.id):
             continue
         a, b = pin_of(cells, c.source), pin_of(cells, c.target)
+        cross = False
+        if elsewhere:
+            if a is None and c.source not in cells and c.source in elsewhere:
+                a, cross = elsewhere[c.source], True
+            if b is None and c.target not in cells and c.target in elsewhere:
+                b, cross = elsewhere[c.target], True
         oa, ob = _offpage_key(cells, c.source), _offpage_key(cells, c.target)
         if not (a or b or oa or ob or c.data.get("wab_wire")):
             continue  # arête sans lien avec une broche (flèche de légende…)
         num = c.data.get("wab_wire") or (c.value if c.value.isdigit() else None)
-        out.append(PlanWire(c.id, page, a, b, int(num) if num and num.isdigit() else None,
-                            c.data.get("wab_category"), c.data.get("wab_signal") or None, c.style, c, oa, ob))
+        w = PlanWire(c.id, page, a, b, int(num) if num and num.isdigit() else None,
+                     c.data.get("wab_category"), c.data.get("wab_signal") or None, c.style, c, oa, ob)
+        w.cross_page = cross
+        out.append(w)
+    return out
+
+
+def pin_ids(pages: list) -> dict[str, str]:
+    """{id de cellule: broche ou borne} sur tout le plan."""
+    out = {}
+    for _, model in pages:
+        for c in index_cells(model).values():
+            ref = c.data.get("wab_pin") or c.data.get("wab_term")
+            if ref and c.data.get("wab_type") in ("pin", "terminal"):
+                out[c.id] = ref
+            elif c.id.startswith("wab:pinname:"):
+                out[c.id] = c.id  # résolu plus bas
+    for cid in list(out):
+        if cid.startswith("wab:pinname:"):
+            out[cid] = out.get(cid.replace("wab:pinname:", "wab:pin:", 1), "")
     return out
 
 
@@ -292,20 +320,32 @@ def number_wires(pages: list, project: Project) -> NumberingReport:
     return report
 
 
-LABEL_STYLE = ("edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];"
+LABEL_STYLE = ("edgeLabel;html=1;verticalAlign=middle;resizable=0;points=[];"
                "fontSize=9;labelBackgroundColor=#FFFFFF;connectable=0;")
 
 
+def _end_offset(cells: dict[str, CellInfo], end_id: Optional[str]) -> float:
+    """Décalage horizontal du renvoi : du côté où le fil quitte la broche."""
+    c = cells.get(end_id or "")
+    if c is not None and c.id.startswith("wab:pinname:"):
+        c = cells.get(c.id.replace("wab:pinname:", "wab:pin:", 1)) or c
+    if c is not None and "[[1,0.5]]" in c.style:
+        return 45.0
+    return -45.0
+
+
 def _set_end_labels(root: ET.Element, cells: dict[str, CellInfo], w: PlanWire, texts: tuple[str, str]) -> None:
-    """texts = (étiquette côté source, étiquette côté cible)."""
-    for suffix, text, x in ((":a", texts[0], "-0.7"), (":b", texts[1], "0.7")):
+    """texts = (étiquette côté source, étiquette côté cible), posées juste à la sortie de
+    chaque extrémité (et non au milieu d'un long trajet)."""
+    for suffix, text, x, end in ((":a", texts[0], "-1", w.info.source), (":b", texts[1], "1", w.info.target)):
         lid = w.id + suffix
         if lid in cells:
             root.remove(cells[lid].elem)
         lbl = ET.SubElement(root, "mxCell", {"id": lid, "value": text,
-                                             "style": LABEL_STYLE, "parent": w.id, "vertex": "1"})
+                                             "style": LABEL_STYLE + "align=" + ("right;" if _end_offset(cells, end) < 0 else "left;"),
+                                             "parent": w.id, "vertex": "1"})
         g = ET.SubElement(lbl, "mxGeometry", {"x": x, "relative": "1", "as": "geometry"})
-        ET.SubElement(g, "mxPoint", {"as": "offset"})
+        ET.SubElement(g, "mxPoint", {"x": f"{_end_offset(cells, end):g}", "y": "-7", "as": "offset"})
 
 
 def set_wire_signal(pages: list, wire_id: str, signal: str) -> bool:
@@ -324,3 +364,52 @@ def set_wire_signal(pages: list, wire_id: str, signal: str) -> bool:
                 found = True
                 break
     return found
+
+
+def merge_obsolete_offpage(pages: list) -> list[str]:
+    """Après une réorganisation : un fil à renvois dont les deux broches sont désormais sur
+    le même folio redevient un fil direct (numéro, catégorie, signal conservés) ; les deux
+    moitiés et leurs renvois sont supprimés. Renvoie les numéros des fils fusionnés."""
+    pin_page: dict[str, tuple[int, str]] = {}
+    for k, (_, model) in enumerate(pages):
+        for c in index_cells(model).values():
+            ref = c.data.get("wab_pin") or c.data.get("wab_term")
+            if ref and c.data.get("wab_type") in ("pin", "terminal"):
+                pin_page.setdefault(ref, (k, c.id))
+    everywhere = pin_ids(pages)
+    halves = []
+    for name, model in pages:
+        if is_wiring_page(name):
+            halves += plan_wires(name, index_cells(model), everywhere)
+    wires, _ = logical_wires(halves)
+    merged = []
+    for w in wires:
+        if len(w.halves) != 2 or not (w.a and w.b) or w.a not in pin_page or w.b not in pin_page:
+            continue
+        (ka, ida), (kb, idb) = pin_page[w.a], pin_page[w.b]
+        if ka != kb:
+            continue
+        model = pages[ka][1]
+        root = model.find("root")
+        h1 = w.halves[0]
+        attrs = {k: v for k, v in h1.info.data.items() if k.startswith("wab_") and k != "wab_type"}
+        style = h1.info.style
+        # suppression des moitiés, de leurs renvois d'extrémité et des symboles de renvoi
+        for h in w.halves:
+            for _, m in pages:
+                r = m.find("root")
+                cells = index_cells(m)
+                if h.id not in cells:
+                    continue
+                c = cells[h.id]
+                markers = [e for e in (c.source, c.target) if e in cells and cells[e].data.get("wab_type") == "offpage"]
+                for cid in [h.id, h.id + ":a", h.id + ":b"] + markers:
+                    if cid in cells and cells[cid].elem in list(r):
+                        r.remove(cells[cid].elem)
+        new_id = f"{h1.id}m"
+        obj = ET.SubElement(root, "object", {"label": "", **attrs, "id": new_id})
+        cell = ET.SubElement(obj, "mxCell", {"style": style, "parent": "1", "edge": "1",
+                                             "source": ida, "target": idb})
+        ET.SubElement(cell, "mxGeometry", {"relative": "1", "as": "geometry"})
+        merged.append(str(w.number or new_id))
+    return merged

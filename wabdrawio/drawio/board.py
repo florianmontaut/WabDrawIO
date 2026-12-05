@@ -35,36 +35,40 @@ def _title(board: BoardType, lang: str) -> str:
 
 def draw_board_detailed(lib: Library, board: BoardType, instance: Optional[str] = None,
                         x: float = 0, y: float = 0, parent: str = "1",
-                        render: Render = "ports", lang: str = "en") -> BoardDrawing:
-    """Cadre bleu pointillé + une table par connecteur, rangées en colonnes."""
+                        render: Render = "ports", lang: str = "en", k: float = 1.0) -> BoardDrawing:
+    """Cadre bleu pointillé + une table par connecteur, rangées en colonnes.
+    k : taille d'affichage des connecteurs (1 = 100 %)."""
     instance = instance or board.default_prefix
     root_id = make_id("board", instance)
     inner: list[Cell] = []
+    pad, title_h = PAD * k, TITLE_H * k
+    gap_x, gap_y, max_col_h = GAP_X * k, GAP_Y * k, MAX_COL_H * k
 
-    col_x, col_y, col_w = PAD, TITLE_H, 0.0
+    col_x, col_y, col_w = pad, title_h, 0.0
     max_x, max_y = 0.0, 0.0
     for conn in board.connectors:
         ctype = lib.connector_types[conn.type]
-        d = draw_connector(instance, conn, ctype, 0, 0, parent=root_id, render=render)
-        if col_y > TITLE_H and col_y + d.height > MAX_COL_H:
-            col_x += col_w + GAP_X
-            col_y, col_w = TITLE_H, 0.0
-        d.cells[0].geometry.x, d.cells[0].geometry.y = col_x, col_y
+        d = draw_connector(instance, conn, ctype, 0, 0, parent=root_id, render=render, k=k)
+        if col_y > title_h and col_y + d.height > max_col_h:
+            col_x += col_w + gap_x
+            col_y, col_w = title_h, 0.0
+        d.cells[0].geometry.x, d.cells[0].geometry.y = round(col_x, 1), round(col_y, 1)
         inner.extend(d.cells)
-        col_y += d.height + GAP_Y
+        col_y += d.height + gap_y
         col_w = max(col_w, d.width)
         max_x = max(max_x, col_x + d.width)
         max_y = max(max_y, col_y)
 
-    w, h = max(max_x + PAD, 260), max(max_y + PAD - GAP_Y, TITLE_H + 40)
+    w = round(max(max_x + pad, 260 * k), 1)
+    h = round(max(max_y + pad - gap_y, title_h + 40 * k), 1)
     frame = Cell(
         id=root_id, parent=parent, value=_title(board, lang),
         style=style("rounded=0", html=1, whiteSpace="wrap", container=1, collapsible=0,
                     recursiveResize=0, connectable=0, dashed=1, dashPattern="8 4", fillColor="none",
                     strokeColor="#0000FF", fontColor="#0000FF", verticalAlign="top",
-                    align="left", spacingLeft=8, spacingTop=4, fontSize=13),
+                    align="left", spacingLeft=8, spacingTop=4, fontSize=round(13 * max(k, 0.8), 1)),
         geometry=Geometry(x, y, w, h),
-        data=_board_data(board, instance, "detailed"))
+        data=dict(_board_data(board, instance, "detailed"), connector_scale=f"{k:g}"))
     return BoardDrawing([frame] + inner, w, h, root_id)
 
 

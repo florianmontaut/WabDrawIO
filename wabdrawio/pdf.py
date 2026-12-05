@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 from .drawio.core import mxfile, read_models, to_string
-from .drawio.folio import A3_W, document_of, folio_scale_of
+from .drawio.folio import clear_layer, document_of, folio_geometry_of, format_px
 from .drc import DRC_LAYER
 
 CANDIDATES = [
@@ -37,11 +37,7 @@ def find_drawio(explicit: Optional[str] = None) -> Path:
 
 def strip_drc(pages: list) -> list:
     for _, model in pages:
-        root = model.find("root")
-        for child in list(root):
-            cell = child if child.tag == "mxCell" else child.find("mxCell")
-            if child.get("id") == DRC_LAYER or (cell is not None and cell.get("parent") == DRC_LAYER):
-                root.remove(child)
+        clear_layer(model.find("root"), DRC_LAYER, "wab:drc:")
     return pages
 
 
@@ -55,14 +51,14 @@ def export_pdf(plan: str | Path, out: str | Path, drawio: Optional[str] = None, 
         pages = [p for p in pages if document_of(p[0]) == document]
         if not pages:
             raise ValueError(f"aucun folio de type {document} dans {plan}")
-    scale = folio_scale_of(pages[0][1]) if pages else 1.0
+    g = folio_geometry_of(pages[0][1]) if pages else None
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / (plan.stem + ".drawio")
         src.write_text(to_string(mxfile(pages)), encoding="utf-8")
         args = [str(exe), "-x", "-f", "pdf", "-a", "-o", str(out.resolve()), str(src)]
-        if abs(scale - 1) > 1e-6:
-            args[1:1] = ["--width", str(A3_W)]
+        if g is not None and abs(g.s - 1) > 1e-6:  # folio agrandi : ramené au format papier
+            args[1:1] = ["--width", str(format_px(g.fmt)[0])]
         res = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
         if res.returncode != 0 or not out.exists():
             raise RuntimeError(f"export PDF draw.io en échec ({res.returncode}) : {res.stderr.strip() or res.stdout.strip()}")

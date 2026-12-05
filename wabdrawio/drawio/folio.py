@@ -1,9 +1,12 @@
-"""Folios A3 : cadre, grille de repérage 1-16 x A-H, cartouche, légende (EF-13).
+"""Folios A4 à A0 : cadre, grille de repérage, cartouche, légende (EF-13).
 
-Un folio est une page draw.io au format A3 paysage. draw.io exporte 1 px pour
-0,72 pt : 1654 x 1169 px donnent exactement un A3 en PDF. Quand les cartes ne
-tiennent pas à l'échelle 1, le folio est dessiné à l'échelle s (page de
-1654*s x 1169*s) et l'export PDF le ramène au format A3.
+Un folio est une page draw.io au format choisi (paysage). draw.io exporte 1 px
+pour 0,72 pt : 1654 x 1169 px donnent exactement un A3 en PDF, 4682 x 3311 px
+un A0. Quand le dessin ne tient pas à l'échelle 1, le folio est dessiné à
+l'échelle s (page s fois plus grande) et l'export PDF le ramène au format.
+La grille suit la maille du cartouche Wabtec A3 (16 x 8) : 45 x 23 en A0.
+Le cartouche et la légende gardent la même taille imprimée quel que soit le
+format.
 
 Le cadre et le cartouche vivent sur un calque « Cartouche » verrouillé, placé
 sous le dessin et régénéré à chaque passage : le dessinateur ne peut pas le
@@ -19,11 +22,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from ..model import Project, TitleBlock
+from ..model import FORMATS_MM, Project, TitleBlock
 from .core import Cell, Geometry, style
 
 A3_W, A3_H = 1654, 1169
-COLS, ROWS = 16, 8
+PX_PER_MM = 3.937          # draw.io : 100 px par pouce
+COLS, ROWS = 16, 8               # grille du format A3
+ROW_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"   # sans I ni O (ISO 5457)
 FOLIO_LAYER = "wab:layer:cartouche"
 
 # dimensions à l'échelle 1 (px draw.io)
@@ -54,13 +59,25 @@ class Rect:
                     self.bottom + gap <= o.y or o.bottom + gap <= self.y)
 
 
+def format_px(fmt: str) -> tuple[float, float]:
+    w, h = FORMATS_MM[fmt]
+    return round(w * PX_PER_MM), round(h * PX_PER_MM)
+
+
 @dataclass(frozen=True)
 class FolioGeometry:
     s: float
+    fmt: str = "A3"
 
     @property
     def page(self) -> tuple[float, float]:
-        return A3_W * self.s, A3_H * self.s
+        w, h = format_px(self.fmt)
+        return w * self.s, h * self.s
+
+    @property
+    def grid(self) -> tuple[int, int]:
+        w, h = FORMATS_MM[self.fmt]
+        return max(4, round(COLS * w / 420)), min(len(ROW_LETTERS), max(4, round(ROWS * h / 297)))
 
     @property
     def outer(self) -> Rect:
@@ -93,25 +110,41 @@ class FolioGeometry:
     def zone(self, x: float, y: float) -> str:
         """Repère de grille d'un point : « C4 »."""
         i = self.inner
-        col = min(COLS, max(1, int((x - i.x) / (i.w / COLS)) + 1))
-        row = min(ROWS - 1, max(0, int((y - i.y) / (i.h / ROWS))))
-        return f"{'ABCDEFGH'[row]}{col}"
+        cols, rows = self.grid
+        col = min(cols, max(1, int((x - i.x) / (i.w / cols)) + 1))
+        row = min(rows - 1, max(0, int((y - i.y) / (i.h / rows))))
+        return f"{ROW_LETTERS[row]}{col}"
+
+    def printed_pt(self, font_px: float) -> float:
+        """Taille imprimée (pt) d'une police de font_px dessinée sur ce folio."""
+        return font_px * 0.72 / self.s
 
 
-def needed_scale(sizes: list[tuple[float, float]], minimum: float = 1.0) -> float:
+def needed_scale(sizes: list[tuple[float, float]], minimum: float = 1.0, fmt: str = "A3") -> float:
     """Plus petite échelle (au quart près) pour que chaque dessin tienne dans la zone de dessin."""
-    w1 = FolioGeometry(1).work
+    w1 = FolioGeometry(1, fmt).work
     need = minimum
     for w, h in sizes:
         need = max(need, w / w1.w, h / w1.h)
     return math.ceil(need * 4) / 4
 
 
-def folio_scale_of(model: ET.Element) -> float:
+def folio_geometry_of(model: ET.Element) -> FolioGeometry:
+    """Format et échelle mémorisés dans le folio (à défaut : A3, échelle d'après la largeur)."""
+    for e in model.find("root"):
+        if e.get("wab_format"):
+            try:
+                return FolioGeometry(float(e.get("wab_scale", 1)), e.get("wab_format"))
+            except ValueError:
+                break
     try:
-        return float(model.get("pageWidth", A3_W)) / A3_W
+        return FolioGeometry(float(model.get("pageWidth", A3_W)) / A3_W)
     except ValueError:
-        return 1.0
+        return FolioGeometry(1.0)
+
+
+def folio_scale_of(model: ET.Element) -> float:
+    return folio_geometry_of(model).s
 
 
 # --------------------------------------------------------------------------
@@ -158,13 +191,14 @@ def folio_cells(g: FolioGeometry, project: Project, page_name: str, folio: int, 
     out.append(Cell(cid("inner"), FOLIO_LAYER, "", style(frame, strokeWidth=round(1 * s, 2)), Geometry(i.x, i.y, i.w, i.h)))
 
     # grille : n° de colonnes en haut / en bas, lettres de rangées à gauche / à droite
-    cw, rh, b = i.w / COLS, i.h / ROWS, BAND * s
-    for c in range(COLS):
+    cols, rows = g.grid
+    cw, rh, b = i.w / cols, i.h / rows, BAND * s
+    for c in range(cols):
         for side, y in (("t", o.y), ("b", i.bottom)):
             out.append(_text(cid(f"col{side}{c + 1}"), str(c + 1), i.x + c * cw, y, cw, b, s, 10))
-    for r in range(ROWS):
+    for r in range(rows):
         for side, x in (("l", o.x), ("r", i.right)):
-            out.append(_text(cid(f"row{side}{r}"), "ABCDEFGH"[r], x, i.y + r * rh, b, rh, s, 10))
+            out.append(_text(cid(f"row{side}{r}"), ROW_LETTERS[r], x, i.y + r * rh, b, rh, s, 10))
 
     # cartouche
     t = g.title_block
@@ -211,7 +245,7 @@ def folio_cells(g: FolioGeometry, project: Project, page_name: str, folio: int, 
     # colonne droite : folio, format
     out.append(_text(cid("foliol"), "Folio", t.x + u(520), y0, u(120), u(20), s, 8, fill="#F2F2F2"))
     out.append(_text(cid("folio"), f"{folio} / {total}", t.x + u(520), y0 + u(20), u(120), lower - u(68), s, 18, bold=True))
-    fmt = "A3" + (f" - échelle {1 / s:.2g}" if s != 1 else "")
+    fmt = g.fmt + (f" - échelle {1 / s:.2g}" if s != 1 else "")
     out.append(_text(cid("format"), fmt, t.x + u(520), t.y + t.h - u(48), u(120), u(48), s, 9))
 
     # légende : catégories de liaisons + surlignage DRC
@@ -242,10 +276,31 @@ def document_of(page_name: str) -> str:
     return "synoptic" if page_name.startswith("Synoptique") else "wiring"
 
 
-def apply_folios(pages: list, project: Project, scale: float) -> int:
-    """(Re)dessine cadre + cartouche sur chaque page, au format A3 x scale.
+def _parent_of(elem: ET.Element):
+    cell = elem if elem.tag == "mxCell" else elem.find("mxCell")
+    return cell.get("parent") if cell is not None else None
+
+
+def clear_layer(root: ET.Element, layer_id: str, own_prefix: str) -> None:
+    """Supprime un calque généré et ses cellules ; une cellule du dessin tombée par erreur
+    sur ce calque (glissé dans draw.io) est rendue au calque de dessin, jamais effacée."""
+    for child in list(root):
+        cid = child.get("id") or ""
+        parent = _parent_of(child)
+        if cid == layer_id:
+            root.remove(child)
+        elif parent == layer_id:
+            if cid.startswith(own_prefix):
+                root.remove(child)
+            else:
+                cell = child if child.tag == "mxCell" else child.find("mxCell")
+                cell.set("parent", "1")
+
+
+def apply_folios(pages: list, project: Project, scale: float, fmt: str = "A3") -> int:
+    """(Re)dessine cadre + cartouche sur chaque page, au format fmt x scale.
     Les folios sont numérotés par document (câblage d'un côté, synoptique de l'autre)."""
-    g = FolioGeometry(scale)
+    g = FolioGeometry(scale, fmt)
     pw, ph = g.page
     docs: dict[str, list[str]] = {}
     for name, _ in pages:
@@ -258,16 +313,23 @@ def apply_folios(pages: list, project: Project, scale: float) -> int:
         model.set("pageHeight", f"{ph:g}")
         model.set("pageScale", "1")
         root = model.find("root")
-        for child in list(root):
-            cell = child if child.tag == "mxCell" else child.find("mxCell")
-            cid = child.get("id")
-            if cid == FOLIO_LAYER or (cell is not None and cell.get("parent") == FOLIO_LAYER):
-                root.remove(child)
-        # calque sous le dessin : inséré avant le calque par défaut « 1 »
-        idx = next((k for k, c in enumerate(root) if c.get("id") == "1"), len(root))
+        clear_layer(root, FOLIO_LAYER, "wab:folio:")
+        # calque juste après le calque de dessin « 1 » : celui-ci reste le premier, donc le
+        # calque courant de draw.io (les nouveaux dessins y vont, jamais dans le cartouche)
+        first = next((k for k, c in enumerate(root) if c.get("id") == "1"), None)
+        idx = len(root) if first is None else first + 1
+        while idx < len(root) and _parent_of(root[idx]) not in ("0", None):
+            idx += 1
         elems = [ET.Element("mxCell", {"id": FOLIO_LAYER, "value": "Cartouche", "style": "locked=1;", "parent": "0"})]
         key = f"{doc[0]}{n}"
         elems += [c.to_xml() for c in folio_cells(g, project, name, n, total, key, tb)]
+        # format et échelle mémorisés dans le folio (cellule invisible)
+        settings = ET.Element("object", {"label": "", "wab_format": fmt, "wab_scale": f"{scale:g}",
+                                         "id": f"wab:folio:{key}:settings"})
+        sc = ET.SubElement(settings, "mxCell", {"style": "text;opacity=0;connectable=0;editable=0;",
+                                                "parent": FOLIO_LAYER, "vertex": "1"})
+        ET.SubElement(sc, "mxGeometry", {"width": "1", "height": "1", "as": "geometry"})
+        elems.append(settings)
         for k, e in enumerate(elems):
             root.insert(idx + k, e)
     return len(pages)

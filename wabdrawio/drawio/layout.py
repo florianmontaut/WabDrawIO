@@ -13,7 +13,7 @@ from typing import Optional
 
 from .board import BoardDrawing
 from .core import graph_model
-from .folio import A3_H, A3_W, FOLIO_LAYER, FolioGeometry, Rect
+from .folio import FOLIO_LAYER, FolioGeometry, Rect
 from .merge import MergeReport, merge_board_into_pages
 from .reader import index_cells
 
@@ -75,9 +75,10 @@ class Placement:
     oversize: bool = False
 
 
-def new_page(pages: list, kind: str, scale: float) -> int:
+def new_page(pages: list, kind: str, scale: float, fmt: str = "A3") -> int:
     n = len(pages_of_kind(pages, kind)) + 1
-    model = graph_model([], page_w=round(A3_W * scale), page_h=round(A3_H * scale))
+    pw, ph = FolioGeometry(scale, fmt).page
+    model = graph_model([], page_w=round(pw), page_h=round(ph))
     # les folios de câblage avant ceux de synoptique
     if kind == "wiring":
         idx = max(pages_of_kind(pages, "wiring"), default=-1) + 1
@@ -87,13 +88,15 @@ def new_page(pages: list, kind: str, scale: float) -> int:
     return idx
 
 
-def place(pages: list, drawing: BoardDrawing, kind: str, scale: float) -> Placement:
-    """Régénère en place, ou pose au premier emplacement libre (nouveau folio si besoin)."""
+def place(pages: list, drawing: BoardDrawing, kind: str, scale: float, fmt: str = "A3",
+          relayout: bool = False) -> Placement:
+    """Régénère en place, ou pose au premier emplacement libre (nouveau folio si besoin).
+    relayout : les connecteurs reprennent leur disposition calculée (après un changement de taille)."""
     where = locate(pages, drawing.root_id)
     if where is not None:
-        rep = merge_board_into_pages(pages, drawing, where)
+        rep = merge_board_into_pages(pages, drawing, where, keep_connectors=not relayout)
         return Placement(pages[where][0], rep)
-    g = FolioGeometry(scale)
+    g = FolioGeometry(scale, fmt)
     area = g.work
     oversize = drawing.width > area.w or drawing.height > area.h
     if not oversize:
@@ -102,6 +105,6 @@ def place(pages: list, drawing: BoardDrawing, kind: str, scale: float) -> Placem
             if spot:
                 rep = merge_board_into_pages(pages, drawing, i, spot)
                 return Placement(pages[i][0], rep)
-    i = new_page(pages, kind, scale)
+    i = new_page(pages, kind, scale, fmt)
     rep = merge_board_into_pages(pages, drawing, i, (area.x, area.y))
     return Placement(pages[i][0], rep, oversize)

@@ -101,14 +101,44 @@ python -m wabdrawio pdf  --project local_data/projects/ami.yaml --document synop
 - **PDF** par draw.io desktop en ligne de commande (`WAB_DRAWIO` pour un chemin
   particulier), sans le calque DRC.
 
+### Format, taille des connecteurs, routage, localisation des erreurs
+
+```powershell
+python -m wabdrawio plan --project local_data/projects/ami.yaml --connector-scale 0.8   # réorganise, fils conservés
+python -m wabdrawio plan --project local_data/projects/ami.yaml --format A0
+```
+
+- **Un seul folio par défaut** : le format est choisi automatiquement (A3 → A0,
+  `display.formats`) pour que tout l'équipement tienne sur un folio sans que
+  les caractères imprimés descendent sous `display.min_font_pt` (7 pt par
+  défaut) ; à défaut, plusieurs folios au plus grand format. Le cartouche et la
+  légende gardent leur taille imprimée ; la grille suit le format (16 × 8 en
+  A3, 45 × 23 en A0).
+- **Taille d'affichage des connecteurs** (`display.connector_scale`, ou par
+  carte `instances[].connector_scale`) : réduit lignes, colonnes et polices
+  pour laisser de la place à la symbolique de l'équipement.
+- Les réglages faits dans l'application (format, taille, marge) sont mémorisés
+  à côté du plan dans `<plan>.wab.json`.
+- **Routage des fils** : chaque fil contourne les connecteurs, bornes et
+  renvois agrandis d'une zone d'exclusion (`display.route_clearance`), sur des
+  pistes parallèles ; le trajet est enregistré en points de passage draw.io
+  (identique dans draw.io desktop et en PDF). Dans l'application, « Router les
+  fils », et « Router après déplacement » reroute les fils d'un connecteur
+  déplacé sans recharger le plan.
+- **Localisation des erreurs** : un clic sur une erreur du DRC ou sur un fil
+  de la liste affiche le folio, sélectionne le fil (ou les broches) et zoome
+  dessus (pont `wab-bridge.js` injecté dans draw.io par le serveur local).
+- Réorganiser rassemble les cartes : un fil à renvois de folio dont les deux
+  broches se retrouvent sur le même folio redevient un fil direct.
+
 ## Organisation
 
 | Dossier | Contenu |
 | --- | --- |
 | `wabdrawio/model.py` | Modèle : `ConnectorType`, `BoardType`, `BoardConnector`, `Pin`, `PinLayout`, `Project`, `WireCategory` |
-| `wabdrawio/drawio/` | XML draw.io : connecteurs (5 formes), vues carte, bibliothèque, relecture, régénération, fils, folios, placement, bornes |
+| `wabdrawio/drawio/` | XML draw.io : connecteurs (5 formes), vues carte, bibliothèque, relecture, régénération, fils, folios, placement, bornes, routage |
 | `wabdrawio/drc.py` | Contrôles du plan et calque DRC |
-| `wabdrawio/plan.py`, `pdf.py` | Construction / régénération d'un plan de projet, export PDF |
+| `wabdrawio/plan.py`, `pdf.py`, `settings.py` | Construction / régénération d'un plan (format, échelle), export PDF, réglages du plan |
 | `wabdrawio/exports.py`, `xlsx.py` | Liste des fils, nomenclature (Excel, sans dépendance) |
 | `wabdrawio/importers.py` | Import de brochages CSV / Excel |
 | `wabdrawio/app/` | Serveur local 127.0.0.1 + page hôte draw.io embarqué + fenêtre Qt |

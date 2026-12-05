@@ -32,6 +32,7 @@ from .importers import diff_board, extract_pins, merge_into_board_yaml, read_tab
 from .library import load_library, load_project
 from .pdf import export_pdf
 from .plan import build_plan
+from .settings import effective_display, save_plan_settings
 
 DEFAULT_ROOTS = ["library", "local_data"]
 
@@ -122,14 +123,20 @@ def cmd_plan(args) -> int:
     project = load_project(args.project)
     path = _plan_path(args, project)
     pages = read_models(path) if path.exists() else []
-    rep = build_plan(pages, lib, project, render=args.render, lang=args.lang, scale=args.scale)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if args.format or args.connector_scale:
+        save_plan_settings(path, format=args.format, connector_scale=args.connector_scale)
+    display = effective_display(project, path)
+    rep = build_plan(pages, lib, project, render=args.render, lang=args.lang, scale=args.scale,
+                     display=display, relayout=args.relayout or bool(args.format or args.connector_scale))
     for label, pl in rep.placed:
         print(f"  {label:<34} {'régénérée' if pl.report.replaced else 'posée'} sur {pl.page}")
     for w in rep.warnings:
         print(f"  ATTENTION {w}", file=sys.stderr)
-    path.parent.mkdir(parents=True, exist_ok=True)
     _save(path, pages)
-    print(f"{path} : {len(pages)} folio(s) A3, échelle {rep.scale:g}")
+    print(f"{path} : {len(pages)} folio(s) {rep.fmt}, échelle {rep.scale:g}, "
+          f"connecteurs {display.connector_scale:.0%}"
+          + (", tout l'équipement sur un folio" if rep.single_folio else ""))
     return 0
 
 
@@ -256,6 +263,9 @@ def main(argv=None) -> int:
     pl.add_argument("-o", "--output")
     pl.add_argument("--render", choices=["ports", "table"], default="ports")
     pl.add_argument("--scale", type=float, help="échelle des folios (défaut : projet, plan existant ou calculée)")
+    pl.add_argument("--format", choices=["A4", "A3", "A2", "A1", "A0"], help="format imposé (mémorisé pour ce plan)")
+    pl.add_argument("--connector-scale", type=float, help="taille des connecteurs, ex. 0.8 (mémorisée pour ce plan)")
+    pl.add_argument("--relayout", action="store_true", help="reprend la disposition des cartes (fils conservés)")
     pl.set_defaults(func=cmd_plan)
 
     pf = with_project(sub.add_parser("pdf", help="export PDF des folios (draw.io desktop)"))
