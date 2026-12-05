@@ -73,7 +73,7 @@ def test_external_connector_is_drawn_and_checked(pages, lib, project):
 
 
 def test_alias_shown_in_connector_header(pages):
-    head = index_cells(pages[0][1])["wab:table:A:P4"]
+    head = index_cells(pages[0][1])["wab:conn:A:P4"]
     assert "A-P4" in head.value and "J2" in head.value and "#FF0000" in head.value
 
 

@@ -162,32 +162,33 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
     header = ref + (f' / <font color="#FF0000">{alias}</font>' if alias else "")
 
     group_id = make_id("conn", instance, conn.ref)
-    cells: list[Cell] = [Cell(
-        id=group_id, parent=parent, value="",
-        style=style("group", container=1, collapsible=0, recursiveResize=0, connectable=0),
-        geometry=Geometry(x, y, table_w, total_h),
-        data={"wab_type": "connector", "wab_conn": ref, "connector_type": ctype.id,
-              "family": ctype.family, "n_points": str(ctype.n_points),
-              "article_code": ctype.article_code or "", "manufacturer": ctype.manufacturer or "",
-              "function": conn.function or "", "alias": alias,
-              **({"wab_external": "1"} if external else {})},
-    )]
-
+    data = {"wab_type": "connector", "wab_conn": ref, "connector_type": ctype.id,
+            "family": ctype.family, "n_points": str(ctype.n_points),
+            "article_code": ctype.article_code or "", "manufacturer": ctype.manufacturer or "",
+            "function": conn.function or "", "alias": alias, "connector_scale": f"{k:g}",
+            **({"wab_external": "1"} if external else {})}
     head_id = make_id("table", instance, conn.ref)
+    if render == "ports":
+        # Un seul bloc déplaçable : l'en-tête porte le connecteur ; broches, noms et libellé
+        # sont ses enfants, fixes. Le libellé dépasse sous le bloc (non découpé par draw.io).
+        cells: list[Cell] = [Cell(
+            id=group_id, parent=parent, value=header,
+            style=style("swimlane", startSize=head_h, container=1, collapsible=0, fontStyle=1,
+                        fontSize=round(12 * k, 1), fillColor="#DAE8FC", swimlaneFillColor="#FFFFFF",
+                        strokeColor="#000000", html=1, connectable=0, resizable=0, dropTarget=0),
+            geometry=Geometry(x, y, table_w, table_h), data=data)]
+        head_id = group_id
+    else:
+        cells = [Cell(
+            id=group_id, parent=parent, value="",
+            style=style("group", container=1, collapsible=0, recursiveResize=0, connectable=0),
+            geometry=Geometry(x, y, table_w, total_h), data=data)]
     if render == "table":
         cells.append(Cell(
             id=head_id, parent=group_id, value=header,
             style=style("shape=table", startSize=head_h, container=1, collapsible=0,
                         childLayout="tableLayout", fontStyle=1, fontSize=round(12 * k, 1),
                         fillColor="#DAE8FC", strokeColor="#000000", html=1),
-            geometry=Geometry(0, 0, table_w, table_h)))
-    else:
-        cells.append(Cell(
-            id=head_id, parent=group_id, value=header,
-            style=style("swimlane", startSize=head_h, container=1, collapsible=0,
-                        fontStyle=1, fontSize=round(12 * k, 1), fillColor="#DAE8FC", swimlaneFillColor="#FFFFFF",
-                        strokeColor="#000000", html=1, childLayout=None, connectable=0,
-                        movable=0, resizable=0, deletable=0),
             geometry=Geometry(0, 0, table_w, table_h)))
 
     for i, row in enumerate(rows):
@@ -246,7 +247,7 @@ def draw_connector(instance: str, conn: BoardConnector, ctype: ConnectorType,
     cells.append(Cell(
         id=make_id("caption", instance, conn.ref), parent=group_id, value=caption,
         style=style("text", html=1, align="center", verticalAlign="top", fontSize=round(10 * k, 1),
-                    whiteSpace="wrap", connectable=0, movable=0, resizable=0, deletable=0),
+                    whiteSpace="wrap", connectable=0, movable=0, resizable=0, deletable=0, selectable=0),
         geometry=Geometry(0, table_h + 2, table_w, cap_h - 2)))
 
     return ConnectorDrawing(cells, table_w, total_h, group_id)

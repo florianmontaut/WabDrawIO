@@ -65,7 +65,11 @@
     <h2>Révisions</h2>
     <div class="row">
       <button id="btn-rev" title="Archive le plan dans revisions/, ajoute la révision au cartouche, produit le différentiel avec la précédente">Nouvelle révision</button>
-      <button id="btn-diff" title="Différences entre le plan actuel et la dernière révision archivée">Comparer</button>
+    </div>
+    <div class="row">
+      <select id="diff-from" title="Version de référence"></select> →
+      <select id="diff-to" title="Version comparée"></select>
+      <button id="btn-diff" title="Différences entre les deux versions choisies (cartes, connecteurs, broches, fils, trajets, formes, décisions)">Comparer</button>
     </div>
     <h2>Affichage</h2>
     <div class="row">Format
@@ -80,7 +84,8 @@
       <input type="number" id="clear" min="0" max="60" step="2" style="width:64px" title="Zone d'exclusion des fils autour des connecteurs"> px
     </div>
     <div class="row">
-      <button id="btn-display" title="Applique format et taille : réorganise les cartes (fils conservés), renumérote les renvois, route les fils">Appliquer</button>
+      <button id="btn-display" title="Applique format et taille ; cartes et connecteurs restent en place (positions mises à l'échelle depuis le coin haut-gauche de chaque carte), fils routés">Appliquer</button>
+      <button id="btn-relayout" title="Reprend la disposition automatique de toutes les cartes (fils conservés)">Réorganiser</button>
     </div>
     <div class="cats" id="dispinfo"></div>
     <h2>Fils</h2>
@@ -301,16 +306,30 @@ $('btn-rev').addEventListener('click', () => {
   action('/api/revision', {description: desc}, r => {
     status(`Révision ${r.revision.rev} : ${r.revision.description}`);
     produced(`Révision ${r.revision.rev}`, r.snapshot);
+    loadRevisions();
     if (r.diff_file) produced(`Différences → ${r.revision.rev}`, r.diff_file);
   });
 });
-$('btn-diff').addEventListener('click', async () => {
+async function loadRevisions() {
   try {
-    const r = await api('/api/diff-prev', {xml: lastXml});
-    status(`Depuis ${r.against} : ${r.summary}`);
+    const r = await api('/api/revisions');
+    const opts = [{id: 'current', label: 'Plan actuel'}].concat(r.snapshots.map(s => ({id: s.id, label: s.label})));
+    for (const [sel, def] of [['diff-from', opts.length > 1 ? opts[opts.length - 1].id : 'current'], ['diff-to', 'current']]) {
+      const keep = $(sel).value;
+      $(sel).innerHTML = opts.map(o => `<option value="${esc(o.id)}">${esc(o.label)}</option>`).join('');
+      $(sel).value = opts.some(o => o.id === keep) ? keep : def;
+    }
+  } catch (e) { /* liste facultative */ }
+}
+$('btn-diff').addEventListener('click', async () => {
+  if ($('diff-from').value === $('diff-to').value) return status('Choisir deux versions différentes', 'warn');
+  try {
+    const r = await api('/api/diff', {xml: lastXml, from: $('diff-from').value, to: $('diff-to').value});
+    status(`${r.from_label} → ${r.to_label} : ${r.summary}`);
     produced('Différences', r.path);
   } catch (e) { status(e.message, 'err'); }
 });
+loadRevisions();
 $('btn-import').addEventListener('click', () => $('file-import').click());
 $('file-import').addEventListener('change', async () => {
   const f = $('file-import').files[0];
@@ -327,14 +346,18 @@ ${r.import_errors.length} erreur(s) : ` + r.import_errors.slice(0, 5).join(' ; '
 });
 $('btn-route').addEventListener('click', () => action('/api/route', null, r =>
   status(`${r.routed} fil(s) routés` + (r.failed.length ? ` — ${r.failed.length} sans trajet possible` : ''), r.failed.length ? 'warn' : '')));
-$('btn-display').addEventListener('click', () => {
-  status('Réorganisation du plan…');
+function applyDisplay(relayout) {
+  status(relayout ? 'Réorganisation du plan…' : "Application de l'affichage…");
   action('/api/display', {format: $('fmt').value || null, connector_scale: (+$('cscale').value || 100) / 100,
-                          route_clearance: +$('clear').value || 0}, r => {
+                          route_clearance: +$('clear').value || 0, relayout}, r => {
     let msg = `${r.folios} folio(s) ${r.fmt}, échelle ${r.scale}` + (r.single ? ' : tout l\'équipement sur un folio' : '');
     if (r.warnings.length) msg += '\n' + r.warnings.join('\n');
     status(msg, r.warnings.length ? 'warn' : '');
   });
+}
+$('btn-display').addEventListener('click', () => applyDisplay(false));
+$('btn-relayout').addEventListener('click', () => {
+  if (window.confirm('Reprendre la disposition automatique de toutes les cartes ? Les positions choisies à la main seront perdues (fils conservés).')) applyDisplay(true);
 });
 $('btn-check').addEventListener('click', () => action('/api/check', null, r => status(`${r.marks} broche(s) surlignée(s) sur le calque DRC`)));
 function produced(label, path) {

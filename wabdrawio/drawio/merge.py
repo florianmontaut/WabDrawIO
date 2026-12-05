@@ -78,13 +78,17 @@ def merge_board_into_pages(pages: list, drawing: BoardDrawing,
     new_cells = list(drawing.cells)
     if report.replaced:
         old = _descendants(cells, drawing.root_id)
+        ratio = _scale_ratio(cells[drawing.root_id].data, new_cells[0].data)
         for nc in new_cells:
-            keep = nc.id == drawing.root_id or (keep_connectors and nc.id.startswith("wab:conn:"))
+            is_root = nc.id == drawing.root_id
+            keep = is_root or (keep_connectors and nc.id.startswith("wab:conn:"))
             if keep and nc.id in old:
                 g = _geom(cells[nc.id])
                 if g is not None and nc.geometry is not None:
-                    nc.geometry = Geometry(float(g.get("x", 0)), float(g.get("y", 0)),
-                                           nc.geometry.width, nc.geometry.height)
+                    x, y = float(g.get("x", 0)), float(g.get("y", 0))
+                    if not is_root:     # taille modifiée : homothétie autour du coin haut-gauche de la carte
+                        x, y = round(x * ratio, 1), round(y * ratio, 1)
+                    nc.geometry = Geometry(x, y, nc.geometry.width, nc.geometry.height)
                     report.kept_positions.append(nc.id)
         for cid in old:
             if cid in cells and not cells[cid].edge:
@@ -112,6 +116,15 @@ def merge_board_into_pages(pages: list, drawing: BoardDrawing,
     return report
 
 
+def _scale_ratio(old: dict, new: dict) -> float:
+    """Rapport des tailles d'affichage des connecteurs (nouvelle / ancienne), 1 si inconnu."""
+    try:
+        k_old, k_new = float(old.get("connector_scale", "")), float((new or {}).get("connector_scale", ""))
+    except ValueError:
+        return 1.0
+    return k_new / k_old if k_old > 0 and k_new > 0 else 1.0
+
+
 def _fit_frame(cells: list, root_id: str, pad: float = 20) -> None:
     """Agrandit le cadre de la carte si un connecteur (déplacé à la main) en dépasse."""
     frame = next((c for c in cells if c.id == root_id), None)
@@ -120,8 +133,15 @@ def _fit_frame(cells: list, root_id: str, pad: float = 20) -> None:
     kids = [c for c in cells if c.parent == root_id and c.geometry is not None]
     if not kids:
         return
-    right = max(c.geometry.x + c.geometry.width for c in kids) + pad
-    bottom = max(c.geometry.y + c.geometry.height for c in kids) + pad
+    def extent(k):
+        r, b = k.geometry.x + k.geometry.width, k.geometry.y + k.geometry.height
+        for g in cells:  # enfants débordants (libellé sous un connecteur)
+            if g.parent == k.id and g.geometry is not None and not g.geometry.relative:
+                r = max(r, k.geometry.x + g.geometry.x + g.geometry.width)
+                b = max(b, k.geometry.y + g.geometry.y + g.geometry.height)
+        return r, b
+    right = max(extent(k)[0] for k in kids) + pad
+    bottom = max(extent(k)[1] for k in kids) + pad
     g = frame.geometry
     frame.geometry = Geometry(g.x, g.y, max(g.width, right), max(g.height, bottom))
 

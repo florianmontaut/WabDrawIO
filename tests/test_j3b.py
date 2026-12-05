@@ -94,7 +94,7 @@ def test_relayout_after_size_change_keeps_wires(tmp_path, lib):
     build_plan(pages, lib, proj(2, connector_scale=0.6), relayout=True)
     (w,), _ = all_logical_wires(pages)
     assert (w.a, w.b) == ("D0-P3/A2", "D1-P3/A2")
-    table = index_cells(pages[0][1])["wab:table:D0:P3"]
+    table = index_cells(pages[0][1])["wab:conn:D0:P3"]
     assert "fontSize=7.2" in table.style                         # 12 x 0,6
 
 

@@ -39,7 +39,7 @@ Le **dessin fait foi** pour les fils : on les trace dans draw.io.
 1. **Cartes** : saisir ou importer les brochages (`python -m wabdrawio import export_cao.csv --board <n°> …`).
 2. **Projet** : copier `library/projects/exemple.yaml`, lister les cartes (instances), bornes, connecteurs externes.
 3. **Régénérer le plan** : l'outil pose les cartes, choisit le format (un seul folio si possible, police ≥ 7 pt) et dessine cadre et cartouche.
-4. **Disposer** les cartes et connecteurs à la main ; régler au besoin **Affichage** (format, taille des connecteurs, marge des fils) puis **Appliquer**.
+4. **Disposer** les cartes et connecteurs à la main : un connecteur de carte se déplace à l'intérieur du cadre de sa carte (il ne peut pas en sortir) ; un connecteur externe ou une borne se place librement. Régler au besoin **Affichage** (format, taille des connecteurs, marge des fils) puis **Appliquer** : les cartes restent en place et les connecteurs gardent leur position, mise à l'échelle depuis le coin haut-gauche de leur carte (un connecteur externe garde son coin haut-gauche). Si des cartes se chevauchent après un agrandissement, l'outil le signale : les déplacer, ou **Réorganiser** (disposition automatique de toutes les cartes, fils conservés).
 5. **Tracer les fils** : depuis une broche (le numéro) vers une autre. Pour une catégorie précise, glisser le modèle de fil depuis la section « Fils » de la barre de formes. Une **nappe 1:1** se trace de broche 1 à broche 1. Un fil qui change de folio : deux moitiés terminées par des **renvois de folio** de même libellé.
 6. **Numéroter** : numéros par catégorie, renvois « 67 - LV-P3/A6 » aux deux bouts.
 7. **Router les fils** : contournement des connecteurs ; « Router après déplacement » le refait quand on déplace un connecteur.
@@ -66,7 +66,11 @@ Rouge = erreur à traiter. Le calque DRC n'est pas imprimé ; l'encadré
 **Nouvelle révision** archive le plan dans `revisions/`, ajoute la révision au
 cartouche (lettre suivante, sans I ni O) et produit le classeur des différences
 avec la révision précédente. Sans description, le résumé des modifications est
-utilisé. **Comparer** montre les différences depuis la dernière révision.
+utilisé. **Comparer** produit le classeur des différences entre deux versions
+choisies dans les listes (une révision archivée ou le plan actuel ; par défaut la
+dernière révision et le plan actuel) : cartes, broches, fils, décisions DRC,
+mais aussi le dessin (cartes, connecteurs, bornes et renvois déplacés ou
+redimensionnés, trajets des fils, formes et textes ajoutés, supprimés ou modifiés).
 
 ## 6. Reprendre une liste de fils
 
@@ -96,6 +100,7 @@ python -m wabdrawio export   --project P.yaml -o fils.xlsx
 | Une décision « disparaît » | ancienne version : sauvegarde tardive de draw.io | corrigé ; relancer l'application |
 | Fil « non accroché » | extrémité lâchée hors du numéro de broche | rattacher l'extrémité sur le numéro |
 | Fil « rattaché à une broche d'un autre folio » | carte déplacée de folio | retracer avec deux moitiés et des renvois |
+| Chevauchement après « Appliquer » | connecteurs agrandis, cartes disposées pour une taille plus petite | déplacer les cartes, ou « Réorganiser » |
 | Caractères trop petits (avertissement) | trop de cartes pour le format | réduire la taille des connecteurs ou autoriser un format plus grand |
 
 ---

@@ -37,7 +37,8 @@ from ..drc import index_plan, run_drc, signal_name, write_derogation_box, write_
 from ..decisions import apply_signal_labels, set_waiver
 from ..exports import export_wiring
 from ..drawio.folio import apply_folios, folio_geometry_of
-from ..revisions import archive, diff_plans, export_diff, new_revision, previous_snapshot
+from ..revisions import (archive, diff_plans, export_diff, list_snapshots, new_revision,
+                         previous_snapshot, resolve_version)
 from ..wire_import import import_wires_file
 from ..library import load_library, load_project, with_externals
 
@@ -237,6 +238,8 @@ def make_handler(state: AppState):
             if p == "/api/mxlibrary.xml":  # bibliothèque à ouvrir dans draw.io desktop
                 lib, pr = state.library(), state.project()
                 return self._send(build_library(lib, project=pr).encode("utf-8"), "text/xml; charset=utf-8")
+            if p == "/api/revisions":
+                return self._json({"snapshots": list_snapshots(state.plan)})
             if p == "/api/display":
                 return self._json(effective_display(state.project(), state.plan).model_dump())
             if p == "/api/drawio-config":  # sections de formes WABdrawio de draw.io intégré
@@ -314,7 +317,7 @@ def make_handler(state: AppState):
                         out["routed"] = sum(len(r.routes) for r in res.values())
                         out["failed"] = [f for r in res.values() for f in r.failed]
                         return self._json(out)
-                    if p == "/api/display":  # format / taille des connecteurs : réorganise le plan
+                    if p == "/api/display":  # format / taille : positions gardées (relayout : réorganise)
                         if data.get("xml"):
                             state.save(data["xml"])
                         save_plan_settings(state.plan, format=data.get("format") or None,
@@ -325,7 +328,10 @@ def make_handler(state: AppState):
                         project = state.project()
                         disp = effective_display(project, state.plan)
                         pages = read_models(state.plan)
-                        rep = build_plan(pages, state.library(), project, display=disp, relayout=True)
+                        relayout = bool(data.get("relayout"))
+                        current = folio_geometry_of(pages[0][1]).fmt if pages else None
+                        new_fmt = disp.format if (disp.format and disp.format != current and not relayout) else None
+                        rep = build_plan(pages, state.library(), project, display=disp, relayout=relayout, fmt=new_fmt)
                         number_wires(pages, project)
                         route_pages(pages, disp.route_clearance)
                         out = state.with_layer(pages)
@@ -366,6 +372,17 @@ def make_handler(state: AppState):
                                     "diff_file": str(res.diff_file) if res.diff_file else None,
                                     "summary": res.diff.summary() if res.diff else None})
                         return self._json(out)
+                    if p == "/api/diff":  # différentiel entre deux versions choisies (« current » = plan actuel)
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        a, la = resolve_version(state.plan, data.get("from") or "")
+                        b, lb = resolve_version(state.plan, data.get("to") or "current")
+                        d = diff_plans(read_models(a), read_models(b), state.project())
+                        tag = lambda v: v if v and v != "current" else "actuel"
+                        target = state.plan.with_name(f"{state.plan.stem}_diff_{tag(data.get('from'))}_{tag(data.get('to'))}.xlsx")
+                        export_diff(target, d, f"{la} -> {lb}")
+                        return self._json({"summary": d.summary(), "path": str(target), "from_label": la, "to_label": lb,
+                                           "changes": [c.__dict__ for c in d.changes[:200]]})
                     if p == "/api/diff-prev":
                         if data.get("xml"):
                             state.save(data["xml"])
