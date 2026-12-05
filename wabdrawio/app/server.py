@@ -12,7 +12,9 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import xml.etree.ElementTree as ET
 import mimetypes
+import os
 import socket
 import sys
 import threading
@@ -24,10 +26,15 @@ from urllib.parse import unquote, urlparse
 
 from ..drawio.board import draw_board_detailed, draw_board_simplified
 from ..drawio.core import graph_model, mxfile, read_models, to_string
-from ..drawio.merge import merge_board_into_pages
+from ..drawio.layout import place
+from ..pdf import export_pdf
+from ..plan import build_plan, finish, plan_layout
+from ..drawio.router import route_page, route_pages
+from ..settings import clear_plan_setting, effective_display, save_plan_settings
 from ..drawio.mxlibrary import build_library, drawio_config_libraries
 from ..drawio.wires import category_of, number_wires, set_wire_signal
-from ..drc import index_plan, run_drc, signal_name, write_drc_layer
+from ..drc import index_plan, run_drc, signal_name, write_derogation_box, write_drc_layer
+from ..decisions import apply_signal_labels, set_waiver
 from ..exports import export_wiring
 from ..library import load_library, load_project
 
@@ -55,6 +62,38 @@ def _gzip_cached(path: Path) -> bytes:
         return _GZ[key]
 
 
+class _Locator:
+    """Folio et cellules draw.io à sélectionner pour un fil ou des broches."""
+
+    def __init__(self, pages: list, idx):
+        self.edge_page: dict[str, str] = {}
+        self.ref_cell: dict[str, tuple[str, str]] = {}
+        for name, model in pages:
+            for e in model.find("root"):
+                cell = e if e.tag == "mxCell" else e.find("mxCell")
+                if cell is not None and cell.get("edge") == "1":
+                    self.edge_page[e.get("id")] = name
+                ref = e.get("wab_pin") or e.get("wab_term")
+                if ref and e.get("wab_type") in ("pin", "terminal"):
+                    self.ref_cell.setdefault(ref, (name, e.get("id")))
+
+    def wire(self, wire_id: str | None) -> dict | None:
+        if not wire_id:
+            return None
+        parts = [p for p in wire_id.split("+") if p in self.edge_page]
+        if not parts:
+            return None
+        page = self.edge_page[parts[0]]  # moitié du premier folio ; l'autre est sur un autre folio
+        return {"page": page, "ids": [p for p in parts if self.edge_page[p] == page]}
+
+    def pins(self, refs: list[str]) -> dict | None:
+        found = [self.ref_cell[r] for r in refs if r in self.ref_cell]
+        if not found:
+            return None
+        page = found[0][0]
+        return {"page": page, "ids": [cid for pg, cid in found if pg == page]}
+
+
 class AppState:
     def __init__(self, plan: Path, roots: list[str], project: Path | None = None):
         self.plan = plan
@@ -63,8 +102,8 @@ class AppState:
         self.lock = threading.Lock()
         if not plan.exists():
             plan.parent.mkdir(parents=True, exist_ok=True)
-            plan.write_text(to_string(mxfile([(PAGES["detailed"], graph_model([])),
-                                               (PAGES["simplified"], graph_model([]))])),
+            plan.write_text(to_string(mxfile([("Câblage 1", graph_model([])),
+                                               ("Synoptique 1", graph_model([]))])),
                             encoding="utf-8")
 
     def library(self):
@@ -81,24 +120,35 @@ class AppState:
         self.plan.write_text(to_string(mxfile(pages)), encoding="utf-8")
 
     def drc(self, pages=None) -> dict:
-        """Résultat du DRC + liste des fils relus, pour le panneau du bas."""
+        """Résultat du DRC + liste des fils relus, pour le panneau du bas.
+        Chaque erreur et chaque fil portent `locate` : folio et cellules à sélectionner."""
         pages = pages or read_models(self.plan)
         lib, project = self.library(), self.project()
         issues = run_drc(pages, lib, project)
         idx = index_plan(pages)
+        loc = _Locator(pages, idx)
         wires = []
         for w in sorted(idx.wires, key=lambda w: (w.number is None, w.number or 0)):
             wires.append({"id": w.id, "number": w.number, "category": category_of(w, project).label,
                           "a": w.a, "b": w.b, "page": w.page, "signal": w.signal,
                           "sa": signal_name(lib, project, idx, w.a) if w.a else None,
-                          "sb": signal_name(lib, project, idx, w.b) if w.b else None})
-        return {"issues": [i.to_dict() for i in issues], "wires": wires,
-                "errors": [i.message for i in issues if i.severity == "E"]}
+                          "sb": signal_name(lib, project, idx, w.b) if w.b else None,
+                          "locate": loc.wire(w.id)})
+        out_issues = []
+        for i in issues:
+            d = i.to_dict()
+            d["locate"] = loc.wire(i.wire) if i.wire else loc.pins(i.pins)
+            out_issues.append(d)
+        return {"issues": out_issues, "wires": wires,
+                "errors": [i.message for i in issues if i.counts]}
 
     def with_layer(self, pages) -> dict:
         """Écrit le calque DRC, enregistre, renvoie le plan à recharger + le DRC."""
-        issues = run_drc(pages, self.library(), self.project())
+        project = self.project()
+        apply_signal_labels(pages, project.signals)    # noms retenus affichés sur les broches
+        issues = run_drc(pages, self.library(), project)
         marks = write_drc_layer(pages, issues)
+        write_derogation_box(pages, issues)            # dérogations imprimées sur le folio
         self.write(pages)
         out = self.drc(pages)
         out.update({"xml": self.plan.read_text(encoding="utf-8"), "marks": marks})
@@ -140,6 +190,11 @@ def make_handler(state: AppState):
                 return self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
             ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
             vendor = base == VENDOR
+            if vendor and path.name == "index.html" and path.parent == VENDOR.resolve():
+                # pont WABdrawio injecté dans la page de draw.io (sélection, zoom, routage)
+                html = path.read_text(encoding="utf-8").replace(
+                    "</body>", '<script src="/static/wab-bridge.js"></script>\n</body>', 1)
+                return self._send(html.encode("utf-8"), "text/html; charset=utf-8")
             if vendor and "gzip" in self.headers.get("Accept-Encoding", "") and _compressible(ctype):
                 return self._send(_gzip_cached(path), ctype, cache=True, gzipped=True)
             self._send(path.read_bytes(), ctype, cache=vendor)
@@ -178,6 +233,8 @@ def make_handler(state: AppState):
             if p == "/api/mxlibrary.xml":  # bibliothèque à ouvrir dans draw.io desktop
                 lib, pr = state.library(), state.project()
                 return self._send(build_library(lib, project=pr).encode("utf-8"), "text/xml; charset=utf-8")
+            if p == "/api/display":
+                return self._json(effective_display(state.project(), state.plan).model_dump())
             if p == "/api/drawio-config":  # sections de formes WABdrawio de draw.io intégré
                 return self._json(drawio_config_libraries(state.library(), state.project()))
             return self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
@@ -198,17 +255,85 @@ def make_handler(state: AppState):
                         view = data.get("view", "detailed")
                         instance = data.get("instance") or None
                         if view == "detailed":
+                            k = effective_display(state.project(), state.plan).connector_scale
                             d = draw_board_detailed(lib, board, instance,
-                                                    render=data.get("render", "ports"))
+                                                    render=data.get("render", "ports"), k=k)
                         else:
                             d = draw_board_simplified(board, instance)
                         pages = read_models(state.plan)
-                        rep = merge_board_into_pages(pages, d, PAGES[view])
-                        state.plan.write_text(to_string(mxfile(pages)), encoding="utf-8")
+                        project = state.project()
+                        fmt, scale = plan_layout(pages, lib, project)
+                        pl = place(pages, d, "wiring" if view == "detailed" else "synoptic", scale, fmt)
+                        finish(pages, project, scale, fmt)
+                        state.write(pages)
                         out = state.drc()
-                        out.update({"xml": state.plan.read_text(encoding="utf-8"),
-                                    "report": rep.__dict__})
+                        report = dict(pl.report.__dict__, page=pl.page, oversize=pl.oversize)
+                        out.update({"xml": state.plan.read_text(encoding="utf-8"), "report": report})
                         return self._json(out)
+                    # ---- J3 : plan complet, PDF, ouverture des fichiers produits
+                    if p == "/api/build":
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        pages = read_models(state.plan)
+                        project = state.project()
+                        rep = build_plan(pages, state.library(), project,
+                                         display=effective_display(project, state.plan))
+                        state.write(pages)
+                        out = state.drc()
+                        out.update({"xml": state.plan.read_text(encoding="utf-8"), "scale": rep.scale, "fmt": rep.fmt,
+                                    "folios": len(pages), "warnings": rep.warnings,
+                                    "placed": sum(not pl.report.replaced for _, pl in rep.placed)})
+                        return self._json(out)
+                    if p == "/api/pdf":
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        doc = data.get("document")  # wiring | synoptic | None
+                        suffix = {"wiring": "_cablage", "synoptic": "_synoptique"}.get(doc or "", "")
+                        target = state.plan.with_name(state.plan.stem + suffix + ".pdf")
+                        state.with_layer(read_models(state.plan))   # encadré des dérogations à jour
+                        export_pdf(state.plan, target, document=doc)
+                        return self._json({"path": str(target)})
+                    if p == "/api/route-page":  # routage d'un folio, appliqué par le pont sans rechargement
+                        model = ET.fromstring(data["xml"])
+                        if model.tag != "mxGraphModel":
+                            model = read_models(data["xml"])[0][1]
+                        disp = effective_display(state.project(), state.plan)
+                        res = route_page(model, disp.route_clearance, moved=set(data.get("moved") or []) or None)
+                        return self._json({"routes": res.routes, "failed": res.failed})
+                    if p == "/api/route":
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        pages = read_models(state.plan)
+                        disp = effective_display(state.project(), state.plan)
+                        res = route_pages(pages, disp.route_clearance)
+                        out = state.with_layer(pages)
+                        out["routed"] = sum(len(r.routes) for r in res.values())
+                        out["failed"] = [f for r in res.values() for f in r.failed]
+                        return self._json(out)
+                    if p == "/api/display":  # format / taille des connecteurs : réorganise le plan
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        save_plan_settings(state.plan, format=data.get("format") or None,
+                                           connector_scale=data.get("connector_scale"),
+                                           route_clearance=data.get("route_clearance"))
+                        if not data.get("format"):  # « automatique » : retire un format imposé auparavant
+                            clear_plan_setting(state.plan, "format")
+                        project = state.project()
+                        disp = effective_display(project, state.plan)
+                        pages = read_models(state.plan)
+                        rep = build_plan(pages, state.library(), project, display=disp, relayout=True)
+                        number_wires(pages, project)
+                        route_pages(pages, disp.route_clearance)
+                        out = state.with_layer(pages)
+                        out.update({"fmt": rep.fmt, "scale": rep.scale, "single": rep.single_folio,
+                                    "folios": len(pages), "warnings": rep.warnings, "display": disp.model_dump()})
+                        return self._json(out)
+                    if p == "/api/open":  # ouvre un fichier produit (PDF, Excel) avec l'application du poste
+                        target = Path(data["path"]).resolve()
+                        if target.parent != state.plan.resolve().parent or target.suffix.lower() not in (".pdf", ".xlsx"):
+                            raise PermissionError("seuls les PDF / Excel produits à côté du plan peuvent être ouverts")
+                        os.startfile(str(target))  # noqa: S606 - action locale déclenchée par l'utilisateur
+                        return self._json({"opened": str(target)})
                     # ---- J2 : fils
                     if p in ("/api/number", "/api/check", "/api/signal", "/api/export") and data.get("xml"):
                         state.save(data["xml"])
@@ -221,6 +346,12 @@ def make_handler(state: AppState):
                         return self._json(out)
                     if p == "/api/check":
                         return self._json(state.with_layer(read_models(state.plan)))
+                    if p == "/api/waive":  # dérogation / ignorer / rétablir une erreur du DRC
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        pages = read_models(state.plan)
+                        set_waiver(pages, data["fp"], data.get("mode") or None, data.get("note", ""))
+                        return self._json(state.with_layer(pages))
                     if p == "/api/signal":
                         pages = read_models(state.plan)
                         if not set_wire_signal(pages, data["wire"], data.get("signal", "")):

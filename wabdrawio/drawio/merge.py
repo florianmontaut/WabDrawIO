@@ -58,8 +58,11 @@ def _free_x(cells) -> float:
 
 def merge_board_into_pages(pages: list, drawing: BoardDrawing,
                            page: int | str = 0,
-                           position: Optional[tuple[float, float]] = None) -> MergeReport:
-    """Fusionne dans une liste [(nom, mxGraphModel)] (modifiée en place)."""
+                           position: Optional[tuple[float, float]] = None,
+                           keep_connectors: bool = True) -> MergeReport:
+    """Fusionne dans une liste [(nom, mxGraphModel)] (modifiée en place).
+    keep_connectors=False : les connecteurs reprennent la disposition calculée
+    (utile après un changement de taille d'affichage) ; le cadre garde sa place."""
     if isinstance(page, str):
         idx = next((i for i, (n, _) in enumerate(pages) if n == page), None)
         if idx is None:
@@ -76,7 +79,7 @@ def merge_board_into_pages(pages: list, drawing: BoardDrawing,
     if report.replaced:
         old = _descendants(cells, drawing.root_id)
         for nc in new_cells:
-            keep = nc.id == drawing.root_id or nc.id.startswith("wab:conn:")
+            keep = nc.id == drawing.root_id or (keep_connectors and nc.id.startswith("wab:conn:"))
             if keep and nc.id in old:
                 g = _geom(cells[nc.id])
                 if g is not None and nc.geometry is not None:
@@ -86,11 +89,19 @@ def merge_board_into_pages(pages: list, drawing: BoardDrawing,
         for cid in old:
             if cid in cells and not cells[cid].edge:
                 root.remove(cells[cid].elem)
+        _fit_frame(new_cells, drawing.root_id)
     else:
         frame = new_cells[0]
         x, y = position if position else (_free_x(cells), 40)
         frame.geometry = Geometry(x, y, frame.geometry.width, frame.geometry.height)
 
+    # cellules périmées de même identifiant (ex. table sortie de son connecteur dans draw.io)
+    new_ids = {nc.id for nc in new_cells}
+    for child in list(root):
+        if child.get("id") in new_ids:
+            cell = child if child.tag == "mxCell" else child.find("mxCell")
+            if cell is None or cell.get("edge") != "1":
+                root.remove(child)
     for nc in new_cells:
         root.append(nc.to_xml())
 
@@ -99,6 +110,20 @@ def merge_board_into_pages(pages: list, drawing: BoardDrawing,
         if c.edge and any(end and end not in remaining for end in (c.source, c.target)):
             report.orphan_wires.append(c.id)
     return report
+
+
+def _fit_frame(cells: list, root_id: str, pad: float = 20) -> None:
+    """Agrandit le cadre de la carte si un connecteur (déplacé à la main) en dépasse."""
+    frame = next((c for c in cells if c.id == root_id), None)
+    if frame is None or frame.geometry is None:
+        return
+    kids = [c for c in cells if c.parent == root_id and c.geometry is not None]
+    if not kids:
+        return
+    right = max(c.geometry.x + c.geometry.width for c in kids) + pad
+    bottom = max(c.geometry.y + c.geometry.height for c in kids) + pad
+    g = frame.geometry
+    frame.geometry = Geometry(g.x, g.y, max(g.width, right), max(g.height, bottom))
 
 
 def merge_board(path: str | Path, drawing: BoardDrawing, page: int | str = 0) -> MergeReport:

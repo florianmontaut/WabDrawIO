@@ -11,6 +11,11 @@ Règles :
   A sans_numero          fil pas encore numéroté
   A broche_multiple      plusieurs fils sur la même broche
   E bibliotheque         erreur de la bibliothèque elle-même
+  E borne_inconnue       fil vers une borne externe absente du plan
+  E renvoi_orphelin      renvoi de folio sans moitié correspondante
+  E renvoi_multiple      plus de deux moitiés sur le même libellé de renvoi
+  E renvoi_numeros       les deux moitiés d'un fil portent des numéros différents
+  E fil_inter_folio      fil rattaché à une broche d'un autre folio (à remplacer par des renvois)
 
 Un écart de signal est tranché en renseignant `wab_signal` sur le fil (un des
 deux noms, ou « * » pour accepter l'écart). Les broches en cause sont
@@ -22,8 +27,11 @@ import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from typing import Optional
 
-from .drawio.reader import CellInfo, index_cells
-from .drawio.wires import PlanWire, category_of, conn_of, plan_wires, split_pin
+from .decisions import fingerprint, load_waivers
+from .drawio.folio import clear_layer
+from .drawio.reader import CellInfo, abs_rect, index_cells
+from .drawio.wires import (PairingIssue, PlanWire, category_of, conn_of, is_wiring_page, logical_wires,
+                           pin_ids, plan_wires, split_pin)
 from .model import Library, Pin, PinKind, Project
 
 DRC_LAYER = "wab:layer:drc"
@@ -38,6 +46,15 @@ class Issue:
     wire: Optional[str] = None
     pins: list[str] = field(default_factory=list)
     choices: list[str] = field(default_factory=list)   # noms proposés pour trancher un écart
+    status: str = "active"   # active | derogation | ignore
+    note: str = ""           # justification d'une dérogation
+    fp: str = ""             # empreinte (dérogations / erreurs ignorées)
+    ref_fp: str = ""         # avertissement « dérogation non justifiée » : empreinte de l'erreur visée
+
+    @property
+    def counts(self) -> bool:
+        """Erreur qui compte (ni dérogation, ni ignorée)."""
+        return self.severity == "E" and self.status == "active"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -48,11 +65,19 @@ class PlanIndex:
     """Ce que le plan contient : cartes posées, broches dessinées, fils."""
     instances: dict[str, str] = field(default_factory=dict)          # LV -> 586675
     pin_cells: dict[str, tuple[str, CellInfo, dict]] = field(default_factory=dict)  # LV-P3/A6 -> (page, cell, cells)
-    wires: list[PlanWire] = field(default_factory=list)
+    terminals: dict[str, str] = field(default_factory=dict)          # X1 -> « +HV »
+    wires: list[PlanWire] = field(default_factory=list)              # fils logiques (moitiés appariées)
+    pairing: list[PairingIssue] = field(default_factory=list)
+
+
+def is_terminal(ref: Optional[str]) -> bool:
+    return bool(ref) and "/" not in ref
 
 
 def index_plan(pages: list) -> PlanIndex:
     idx = PlanIndex()
+    halves = []
+    everywhere = pin_ids(pages)
     for name, model in pages:
         cells = index_cells(model)
         for c in cells.values():
@@ -60,11 +85,17 @@ def index_plan(pages: list) -> PlanIndex:
                 idx.instances[c.data["wab_instance"]] = c.data["wab_board"]
             elif c.data.get("wab_type") == "pin":
                 idx.pin_cells.setdefault(c.data["wab_pin"], (name, c, cells))
-        idx.wires += plan_wires(name, cells)
+            elif c.data.get("wab_type") == "terminal":
+                idx.terminals[c.data["wab_term"]] = c.data.get("signal_board", c.data["wab_term"])
+        if is_wiring_page(name):
+            halves += plan_wires(name, cells, everywhere)
+    idx.wires, idx.pairing = logical_wires(halves)
     return idx
 
 
 def lib_pin(lib: Library, idx: PlanIndex, pin_ref: str) -> Optional[Pin]:
+    if is_terminal(pin_ref):
+        return None
     inst, ref, n = split_pin(pin_ref)
     board = lib.boards.get(idx.instances.get(inst, ""))
     conn = board.connector(ref) if board else None
@@ -74,6 +105,8 @@ def lib_pin(lib: Library, idx: PlanIndex, pin_ref: str) -> Optional[Pin]:
 def signal_name(lib: Library, project: Project, idx: PlanIndex, pin_ref: str) -> Optional[str]:
     if pin_ref in project.signals:
         return project.signals[pin_ref]
+    if is_terminal(pin_ref):
+        return idx.terminals.get(pin_ref)
     p = lib_pin(lib, idx, pin_ref)
     return p.name if p else None
 
@@ -81,6 +114,22 @@ def signal_name(lib: Library, project: Project, idx: PlanIndex, pin_ref: str) ->
 def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
     idx = index_plan(pages)
     issues: list[Issue] = [Issue("E", "bibliotheque", f"Bibliothèque : {e}") for e in lib.check()]
+
+    for pi in idx.pairing:
+        pages_ = ", ".join(sorted({h.page for h in pi.halves}))
+        msg = {"renvoi_orphelin": f"Renvoi « {pi.key} » ({pages_}) : pas de moitié correspondante sur un autre folio",
+               "renvoi_multiple": f"Renvoi « {pi.key} » : {len(pi.halves)} moitiés de fil ({pages_}), 2 attendues",
+               "renvoi_numeros": f"Renvoi « {pi.key} » : les deux moitiés portent des numéros différents "
+                                 f"({', '.join(str(h.number) for h in pi.halves)})"}[pi.code]
+        issues.append(Issue("E", pi.code, msg, pi.halves[0].page, pi.halves[0].id,
+                            [e for h in pi.halves for e in (h.a, h.b) if e]))
+
+    for w in idx.wires:
+        if any(getattr(h, "cross_page", False) for h in (w.halves or [w])):
+            issues.append(Issue("E", "fil_inter_folio",
+                                f"Fil {w.number or w.id} : rattaché à une broche d'un autre folio ; "
+                                f"tracer deux moitiés avec des renvois de folio", w.page, w.id,
+                                [p for p in (w.a, w.b) if p]))
 
     numbers: dict[int, list[PlanWire]] = {}
     pin_use: dict[str, list[PlanWire]] = {}
@@ -95,6 +144,11 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
             if not end:
                 continue
             pin_use.setdefault(end, []).append(w)
+            if is_terminal(end):
+                if end not in idx.terminals:
+                    bad_end = True
+                    issues.append(Issue("E", "borne_inconnue", f"{tag} : borne {end} absente du plan", w.page, w.id))
+                continue
             p = lib_pin(lib, idx, end)
             if p is None:
                 bad_end = True
@@ -111,11 +165,14 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
         if w.complete and not bad_end:
             if cat.kind == "ribbon_1to1":
                 issues += _check_ribbon(w, tag, lib, project, idx)
-            elif not w.signal:
+            elif not w.signal or w.signal == "*":
                 sa, sb = signal_name(lib, project, idx, w.a), signal_name(lib, project, idx, w.b)
                 if sa != sb:
-                    issues.append(Issue("E", "ecart_signal", f"{tag} : {w.a} « {sa} » ≠ {w.b} « {sb} »",
-                                        w.page, w.id, [w.a, w.b], [sa, sb]))
+                    i = Issue("E", "ecart_signal", f"{tag} : {w.a} « {sa} » ≠ {w.b} « {sb} »",
+                              w.page, w.id, [w.a, w.b], [sa, sb])
+                    if w.signal == "*":
+                        i.status = "derogation"
+                    issues.append(i)
 
     for n, ws in numbers.items():
         if len(ws) > 1:
@@ -125,10 +182,25 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
         if len(ws) > 1:
             nums = ", ".join(str(w.number or w.id) for w in ws)
             issues.append(Issue("A", "broche_multiple", f"{pin} reçoit {len(ws)} fils ({nums})", ws[0].page, ws[0].id, [pin]))
+    waivers = load_waivers(pages)
+    for i in issues:
+        i.fp = fingerprint(i.code, i.wire, i.message)
+        decision = waivers.get(i.fp)
+        if decision:
+            i.status, i.note = decision["mode"], decision.get("note", "")
+    # une dérogation sans justification reste visible : avertissement actif, non dérogeable
+    for i in list(issues):
+        if i.status == "derogation" and not i.note.strip():
+            issues.append(Issue("A", "derogation_non_justifiee", f"Dérogation non justifiée : {i.message}",
+                                i.page, i.wire, list(i.pins), ref_fp=i.fp,
+                                fp=fingerprint("derogation_non_justifiee", i.wire, i.message)))
     return issues
 
 
 def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: PlanIndex) -> list[Issue]:
+    if is_terminal(w.a) or is_terminal(w.b):
+        return [Issue("E", "nappe_incompatible", f"{tag} : une nappe relie deux connecteurs, pas une borne",
+                      w.page, w.id, [p for p in (w.a, w.b) if not is_terminal(p)])]
     ia, ra, na = split_pin(w.a)
     ib, rb, nb = split_pin(w.b)
     if na != "1" or nb != "1":
@@ -141,7 +213,7 @@ def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: Pl
     if len(ca.pins) != len(cb.pins):
         return [Issue("E", "nappe_incompatible", f"{tag} : {conn_of(w.a)} ({len(ca.pins)} br.) et "
                       f"{conn_of(w.b)} ({len(cb.pins)} br.) n'ont pas le même nombre de broches", w.page, w.id, [w.a, w.b])]
-    if w.signal:
+    if w.signal and w.signal != "*":
         return []
     diffs, pins = [], []
     for p in ca.sorted_pins():
@@ -155,62 +227,99 @@ def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: Pl
     if not diffs:
         return []
     shown = " ; ".join(diffs[:6]) + (f" ; … (+{len(diffs) - 6})" if len(diffs) > 6 else "")
-    return [Issue("E", "ecart_signal", f"{tag} (nappe {conn_of(w.a)} ↔ {conn_of(w.b)}) : {len(diffs)} écart(s) : {shown}",
-                  w.page, w.id, pins, ["*"])]
+    i = Issue("E", "ecart_signal", f"{tag} (nappe {conn_of(w.a)} ↔ {conn_of(w.b)}) : {len(diffs)} écart(s) : {shown}",
+              w.page, w.id, pins, [])
+    if w.signal == "*":
+        i.status = "derogation"
+    return [i]
 
 
 # --------------------------------------------------------------------------
 # Calque DRC : surlignage des broches en cause
 # --------------------------------------------------------------------------
-def _abs_xy(cells: dict[str, CellInfo], cid: str) -> tuple[float, float, float, float]:
-    x = y = 0.0
-    w = h = 0.0
-    cur = cells.get(cid)
-    first = True
-    while cur is not None and cur.parent not in (None, "0"):
-        cell = cur.elem if cur.elem.tag == "mxCell" else cur.elem.find("mxCell")
-        g = cell.find("mxGeometry") if cell is not None else None
-        if g is not None:
-            x += float(g.get("x", 0))
-            y += float(g.get("y", 0))
-            if first:
-                w, h = float(g.get("width", 0)), float(g.get("height", 0))
-        first = False
-        parent = cells.get(cur.parent)
-        if parent is None or parent.parent == "0":  # calque atteint
-            break
-        cur = parent
-    return x, y, w, h
+DEROG_LAYER = "wab:layer:derogations"
+
+
+def write_derogation_box(pages: list, issues: list[Issue]) -> int:
+    """Encadré « Dérogations » imprimé sur chaque folio de câblage concerné, entre la
+    légende et le cartouche : chaque dérogation et sa justification, « NON JUSTIFIÉE »
+    en rouge sinon. Renvoie le nombre de dérogations listées."""
+    from html import escape
+    from .drawio.folio import folio_geometry_of
+    derogs = [i for i in issues if i.status == "derogation"]
+    listed = 0
+    for name, model in pages:
+        root = model.find("root")
+        clear_layer(root, DEROG_LAYER, "wab:derog:")
+        if not is_wiring_page(name):
+            continue
+        mine = [i for i in derogs if (i.page or "").split(" / ")[0] == name or (not i.page and name == pages[0][0])]
+        if not mine:
+            continue
+        g = folio_geometry_of(model)
+        s, lg, tb = g.s, g.legend, g.title_block
+        x, w = lg.right + 10 * s, tb.x - lg.right - 20 * s
+        if w < 120 * s:
+            continue
+        line_h, font = 11 * s, round(8 * s, 1)
+        max_lines = max(1, int((lg.h - 16 * s) / line_h))
+        rows = []
+        for i in mine[:max_lines]:
+            just = (f"<i>{escape(i.note)}</i>" if i.note.strip()
+                    else '<b><font color="#CC0000">NON JUSTIFIÉE</font></b>')
+            rows.append(f"{escape(i.message)} — {just}")
+        if len(mine) > max_lines:
+            rows.append(f"… et {len(mine) - max_lines} autre(s) : voir l'export Excel, feuille DRC")
+        html = f"<b>Dérogations ({len(mine)})</b><br>" + "<br>".join(rows)
+        ET.SubElement(root, "mxCell", {"id": DEROG_LAYER, "value": "Dérogations", "style": "locked=1;", "parent": "0"})
+        cell = ET.SubElement(root, "mxCell", {
+            "id": f"wab:derog:{name}", "value": html, "parent": DEROG_LAYER, "vertex": "1",
+            "style": f"rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacingLeft={round(6 * s)};"
+                     f"spacingTop={round(4 * s)};fontSize={font};fillColor=#FFFFFF;strokeColor=#9E9E9E;"
+                     "connectable=0;overflow=hidden;"})
+        ET.SubElement(cell, "mxGeometry", {"x": f"{x:.1f}", "y": f"{lg.y:.1f}", "width": f"{w:.1f}",
+                                           "height": f"{lg.h:.1f}", "as": "geometry"})
+        listed += len(mine)
+    return listed
+
+
+MARK_COLORS = {"active": "#FF0000", "ignore": "#FF9900", "derogation": "#9E9E9E"}
+MARK_PRIORITY = {"active": 3, "ignore": 2, "derogation": 1}
 
 
 def write_drc_layer(pages: list, issues: list[Issue]) -> int:
-    """Remplace le calque DRC de chaque page ; renvoie le nombre de surlignages."""
-    flagged: dict[str, str] = {}
+    """Remplace le calque DRC de chaque page ; renvoie le nombre de surlignages.
+    Rouge : erreur ; orange : erreur ignorée ; gris : dérogation."""
+    flagged: dict[str, tuple[str, str]] = {}
     for i in issues:
-        if i.severity == "E":
-            for p in i.pins:
-                flagged.setdefault(p, i.message)
+        if i.severity != "E":
+            continue
+        for p in i.pins:
+            cur = flagged.get(p)
+            if cur is None or MARK_PRIORITY[i.status] > MARK_PRIORITY[cur[0]]:
+                label = {"active": "", "ignore": "Ignoré : ", "derogation": "Dérogation : "}[i.status]
+                flagged[p] = (i.status, label + i.message + (f" ({i.note})" if i.note else ""))
     count = 0
     for name, model in pages:
         root = model.find("root")
+        clear_layer(root, DRC_LAYER, "wab:drc:")
         cells = index_cells(model)
-        for c in list(cells.values()):
-            if c.id == DRC_LAYER or c.parent == DRC_LAYER:
-                root.remove(c.elem)
-        cells = index_cells(model)
-        pins_here = {c.data["wab_pin"]: c for c in cells.values() if c.data.get("wab_type") == "pin"}
+        pins_here = {(c.data.get("wab_pin") or c.data.get("wab_term")): c for c in cells.values()
+                     if c.data.get("wab_type") in ("pin", "terminal")}
         marks = [(ref, pins_here[ref]) for ref in flagged if ref in pins_here]
         if not marks:
             continue
         # calque verrouillé, au-dessus du dessin : on ne peut ni y dessiner ni déplacer les marques
         ET.SubElement(root, "mxCell", {"id": DRC_LAYER, "value": "DRC", "style": "locked=1;", "parent": "0"})
         for ref, cell in marks:
-            x, y, w, h = _abs_xy(cells, cell.id)
-            obj = ET.SubElement(root, "object", {"label": "", "tooltip": flagged[ref], "wab_type": "drc_mark",
-                                                 "id": f"wab:drc:{ref}"})
+            status, tip = flagged[ref]
+            color = MARK_COLORS[status]
+            x, y, w, h = abs_rect(cells, cell.id)
+            obj = ET.SubElement(root, "object", {"label": "", "tooltip": tip, "wab_type": "drc_mark",
+                                                 "wab_status": status, "id": f"wab:drc:{ref}"})
             r = ET.SubElement(obj, "mxCell", {
                 "parent": DRC_LAYER, "vertex": "1",
-                "style": "rounded=0;fillColor=#FF0000;opacity=35;strokeColor=#FF0000;strokeWidth=2;connectable=0;"})
+                "style": f"rounded=0;fillColor={color};opacity=35;strokeColor={color};strokeWidth=2;connectable=0;"})
             ET.SubElement(r, "mxGeometry", {"x": f"{x - 2:.1f}", "y": f"{y - 2:.1f}",
                                             "width": f"{w + 4:.1f}", "height": f"{h + 4:.1f}", "as": "geometry"})
             count += 1

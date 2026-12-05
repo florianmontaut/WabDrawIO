@@ -33,6 +33,18 @@ refuse toute navigation hors de 127.0.0.1.
 Les broches sont rendues en « ports » par défaut (décision D1) ; le rendu
 table reste disponible avec `--render table`.
 
+## Lancer depuis VS Code
+
+1. Ouvrir le dossier du dépôt (Fichier > Ouvrir le dossier).
+2. Extension **Python** de Microsoft installée ; choisir l'interpréteur
+   Python 3.11 (Ctrl+Maj+P > « Python: Select Interpreter »).
+3. Onglet « Exécuter et déboguer » (Ctrl+Maj+D), choisir
+   « WABdrawio : application (projet AMI) », puis **F5**.
+
+Les configurations sont dans `.vscode/launch.json` (application, navigateur,
+DRC en ligne de commande, tests). On peut aussi taper les commandes
+ci-dessous dans le terminal de VS Code (Ctrl+ù), depuis le dossier du dépôt.
+
 ## Utilisation
 
 ```powershell
@@ -68,18 +80,88 @@ python -m wabdrawio import export_cao.csv --board 586675 --col-connector RefDes 
 - **Nappe 1:1** : se trace de la broche 1 à la broche 1 ; elle relie toutes les
   broches de même numéro (DRC et liste des fils conducteur par conducteur).
 - **Écart de signal** (noms différents aux deux bouts) : erreur DRC tant qu'il
-  n'est pas tranché ; dans l'application, « Retenir « X » » ou « Accepter l'écart »
-  (donnée `wab_signal` du fil).
+  n'est pas tranché. « Retenir « X » » enregistre le nom sur le fil
+  (`wab_signal`) et l'affiche, en italique, sur la broche dont le nom carte
+  diffère (nom carte en info-bulle), y compris après régénération.
+- **Décisions du DRC** sur toute erreur : « Dérogation » (justification
+  facultative, surlignage gris) ou « Ignorer » (à traiter plus tard,
+  surlignage orange) ; « Rétablir » annule. Elles sont mémorisées dans le plan
+  et visent un écart précis : s'il change, l'erreur réapparaît. Elles figurent
+  dans la feuille DRC de l'export Excel.
+- **Dérogation non justifiée** : la justification reste facultative (l'utilisateur
+  prend la décision et le risque), mais une dérogation sans justification reste
+  visible : avertissement « Dérogation non justifiée » (bouton « Justifier ») et,
+  sur chaque folio de câblage imprimé, encadré « Dérogations » entre la légende
+  et le cartouche, « NON JUSTIFIÉE » en rouge.
 - **Import** CSV / Excel (sans dépendance) : colonnes au choix, filtre sur les
   repères, rapport des broches ajoutées / supprimées / renommées.
+
+### Folios, cartouche, PDF (J3)
+
+```powershell
+python -m wabdrawio plan --project local_data/projects/ami.yaml         # folios A3 + cartouche, régénération en place
+python -m wabdrawio pdf  --project local_data/projects/ami.yaml --document wiring    # PDF du câblage
+python -m wabdrawio pdf  --project local_data/projects/ami.yaml --document synoptic  # PDF du synoptique
+```
+
+- **Folios A3** : chaque page du plan est un folio A3 paysage avec cadre, grille
+  de repérage 1–16 × A–H, cartouche et légende, sur un calque « Cartouche »
+  verrouillé. Si une carte ne tient pas à l'échelle 1, tous les folios sont
+  dessinés à l'échelle s (calculée, ou `folio_scale` du projet) et le PDF est
+  ramené au format A3.
+- **Deux documents** dans un même fichier : folios « Câblage n » (cartouche
+  `title_block`) et « Synoptique n » (cartouche `synoptic_title_block`),
+  numérotés séparément.
+- **Régénération** : une carte déjà dans le plan est régénérée à sa place, même
+  si le dessinateur l'a déplacée sur un autre folio ; une nouvelle carte est
+  posée au premier emplacement libre, un folio est ajouté si besoin.
+- **Bornes externes** (`terminals` du projet : X1…, PE) : extrémités de fil
+  valides, posées sur le câblage et/ou le synoptique.
+- **Renvois de folio** : un fil qui change de folio se trace en deux moitiés
+  terminées chacune par un renvoi (section « Fils » de draw.io) de même
+  libellé. Elles forment un seul fil : même numéro, renvois
+  « 201 - CPU-P105 (f2/A4) » près de la broche et « 201 → f2/A4 » près du renvoi.
+- **PDF** par draw.io desktop en ligne de commande (`WAB_DRAWIO` pour un chemin
+  particulier), sans le calque DRC.
+
+### Format, taille des connecteurs, routage, localisation des erreurs
+
+```powershell
+python -m wabdrawio plan --project local_data/projects/ami.yaml --connector-scale 0.8   # réorganise, fils conservés
+python -m wabdrawio plan --project local_data/projects/ami.yaml --format A0
+```
+
+- **Un seul folio par défaut** : le format est choisi automatiquement (A3 → A0,
+  `display.formats`) pour que tout l'équipement tienne sur un folio sans que
+  les caractères imprimés descendent sous `display.min_font_pt` (7 pt par
+  défaut) ; à défaut, plusieurs folios au plus grand format. Le cartouche et la
+  légende gardent leur taille imprimée ; la grille suit le format (16 × 8 en
+  A3, 45 × 23 en A0).
+- **Taille d'affichage des connecteurs** (`display.connector_scale`, ou par
+  carte `instances[].connector_scale`) : réduit lignes, colonnes et polices
+  pour laisser de la place à la symbolique de l'équipement.
+- Les réglages faits dans l'application (format, taille, marge) sont mémorisés
+  à côté du plan dans `<plan>.wab.json`.
+- **Routage des fils** : chaque fil contourne les connecteurs, bornes et
+  renvois agrandis d'une zone d'exclusion (`display.route_clearance`), sur des
+  pistes parallèles ; le trajet est enregistré en points de passage draw.io
+  (identique dans draw.io desktop et en PDF). Dans l'application, « Router les
+  fils », et « Router après déplacement » reroute les fils d'un connecteur
+  déplacé sans recharger le plan.
+- **Localisation des erreurs** : un clic sur une erreur du DRC ou sur un fil
+  de la liste affiche le folio, sélectionne le fil (ou les broches) et zoome
+  dessus (pont `wab-bridge.js` injecté dans draw.io par le serveur local).
+- Réorganiser rassemble les cartes : un fil à renvois de folio dont les deux
+  broches se retrouvent sur le même folio redevient un fil direct.
 
 ## Organisation
 
 | Dossier | Contenu |
 | --- | --- |
 | `wabdrawio/model.py` | Modèle : `ConnectorType`, `BoardType`, `BoardConnector`, `Pin`, `PinLayout`, `Project`, `WireCategory` |
-| `wabdrawio/drawio/` | XML draw.io : connecteurs (5 formes), vues carte, bibliothèque, relecture, régénération, fils |
+| `wabdrawio/drawio/` | XML draw.io : connecteurs (5 formes), vues carte, bibliothèque, relecture, régénération, fils, folios, placement, bornes, routage |
 | `wabdrawio/drc.py` | Contrôles du plan et calque DRC |
+| `wabdrawio/plan.py`, `pdf.py`, `settings.py` | Construction / régénération d'un plan (format, échelle), export PDF, réglages du plan |
 | `wabdrawio/exports.py`, `xlsx.py` | Liste des fils, nomenclature (Excel, sans dépendance) |
 | `wabdrawio/importers.py` | Import de brochages CSV / Excel |
 | `wabdrawio/app/` | Serveur local 127.0.0.1 + page hôte draw.io embarqué + fenêtre Qt |

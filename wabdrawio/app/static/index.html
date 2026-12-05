@@ -37,6 +37,14 @@
   td, th { padding:2px 8px 2px 0; text-align:left; vertical-align:top; }
   th { color:var(--quiet); font-weight:600; position:sticky; top:22px; background:#fff; }
   .cats { font-size:11.5px; color:var(--quiet); }
+  .issue.loc, #wires tr.loc { cursor:pointer; }
+  .derog, .issue.derog { color:#616161; }
+  .ign, .issue.ign { color:#B25E00; }
+  details { margin-top:6px; }
+  summary { cursor:pointer; }
+  .issue.loc:hover, #wires tr.loc:hover td { background:#eef3fb; }
+  #files { font-size:11.5px; margin-top:6px; }
+  #files div { display:flex; gap:6px; align-items:center; margin-top:4px; word-break:break-all; }
   .cats span { display:inline-block; width:18px; height:3px; vertical-align:middle; margin-right:6px; }
 </style>
 </head>
@@ -45,12 +53,41 @@
   <aside>
     <h1>WABdrawio</h1>
     <div class="plan" id="plan">…</div>
+    <h2>Plan</h2>
+    <div class="row">
+      <button id="btn-build" title="Pose les cartes et bornes du projet manquantes, régénère les autres en place, met à jour les cartouches">Régénérer le plan</button>
+    </div>
+    <div class="row">
+      <button id="btn-pdf-w" title="Folios de câblage en PDF (sans le calque DRC)">PDF câblage</button>
+      <button id="btn-pdf-s" title="Folios de synoptique en PDF">PDF synoptique</button>
+    </div>
+    <div id="files"></div>
+    <h2>Affichage</h2>
+    <div class="row">Format
+      <select id="fmt" title="Automatique : plus petit format où tout l'équipement tient sur un folio, police minimale respectée">
+        <option value="">Automatique</option><option>A3</option><option>A2</option><option>A1</option><option>A0</option>
+      </select>
+    </div>
+    <div class="row">Connecteurs
+      <input type="number" id="cscale" min="30" max="300" step="5" style="width:64px" title="Taille d'affichage des connecteurs"> %
+    </div>
+    <div class="row">Marge des fils
+      <input type="number" id="clear" min="0" max="60" step="2" style="width:64px" title="Zone d'exclusion des fils autour des connecteurs"> px
+    </div>
+    <div class="row">
+      <button id="btn-display" title="Applique format et taille : réorganise les cartes (fils conservés), renumérote les renvois, route les fils">Appliquer</button>
+    </div>
+    <div class="cats" id="dispinfo"></div>
     <h2>Fils</h2>
     <div class="row">
       <button id="btn-number" title="Numérote les fils sans numéro, applique le style de catégorie, pose les renvois">Numéroter</button>
       <button id="btn-check" title="Surligne en rouge les broches en erreur (calque DRC)">Contrôler</button>
       <button id="btn-export" title="Liste des fils et nomenclature de câblage (Excel)">Exporter</button>
     </div>
+    <div class="row">
+      <button id="btn-route" title="Route tous les fils en contournant les connecteurs (zone d'exclusion)">Router les fils</button>
+    </div>
+    <div class="row"><label><input type="checkbox" id="autoroute"> Router après déplacement</label></div>
     <div class="cats" id="cats"></div>
     <h2>Rendu des connecteurs</h2>
     <select id="render">
@@ -72,7 +109,7 @@ const frame = document.getElementById('drawio');
 const $ = id => document.getElementById(id);
 let lastXml = null;
 
-frame.src = '/drawio/index.html?embed=1&proto=json&configure=1&spin=1&stealth=1&lang=fr&saveAndExit=0&noExitBtn=1&libraries=1&libs=wabfils;wabcartes';
+frame.src = '/drawio/index.html?embed=1&proto=json&configure=1&spin=1&stealth=1&lang=fr&saveAndExit=0&noExitBtn=1&libraries=1&libs=wabfils;wabcartes;electrical&wabv=' + Date.now();  // anti-cache : la page draw.io porte le pont WABdrawio
 
 // sections WABdrawio (modèles de fils par catégorie + cartes) dans la barre de formes de draw.io
 async function configure() {
@@ -99,38 +136,113 @@ async function api(path, body, timeoutMs) {
 
 function showDrc(d) {
   const issues = d.issues || [];
-  const errs = issues.filter(i => i.severity === 'E').length;
-  const head = issues.length
-    ? `<div class="${errs ? 'err' : 'warn'}"><b>${errs} erreur(s), ${issues.length - errs} avertissement(s)</b></div>`
-    : '<div class="okc"><b>Aucune erreur.</b></div>';
-  $('drc').innerHTML = head + issues.map((i, k) => {
-    const choices = (i.choices || []).filter(c => c !== null && c !== undefined);
-    const btns = (i.code === 'ecart_signal' && i.wire)
-      ? '<div class="row">' + choices.map(c => c === '*'
-          ? `<button class="small" data-wire="${esc(i.wire)}" data-signal="*">Accepter l'écart</button>`
-          : `<button class="small" data-wire="${esc(i.wire)}" data-signal="${esc(c)}">Retenir « ${esc(c)} »</button>`).join('')
-        + (choices.includes('*') ? '' : `<button class="small" data-wire="${esc(i.wire)}" data-signal="*">Accepter l'écart</button>`)
-        + '</div>' : '';
-    return `<div class="issue ${i.severity === 'E' ? 'err' : 'warn'}">● ${esc(i.message)}${btns}</div>`;
-  }).join('');
+  const active = issues.map((i, k) => [i, k]).filter(([i]) => i.status === 'active');
+  const derog = issues.map((i, k) => [i, k]).filter(([i]) => i.status === 'derogation');
+  const ignored = issues.map((i, k) => [i, k]).filter(([i]) => i.status === 'ignore');
+  const errs = active.filter(([i]) => i.severity === 'E').length;
+  const warns = active.length - errs;
+  let html = active.length
+    ? `<div class="${errs ? 'err' : 'warn'}"><b>${errs} erreur(s), ${warns} avertissement(s)</b></div>`
+    : '<div class="okc"><b>Aucune erreur à traiter.</b></div>';
+  const item = ([i, k], cls) => {
+    const choices = (i.choices || []).filter(c => c !== null && c !== undefined && c !== '*');
+    let btns = '';
+    if (i.code === 'derogation_non_justifiee') {
+      btns = `<div class="row"><button class="small" data-justify="${k}" title="Saisir la justification de la dérogation">Justifier</button></div>`;
+    } else if (i.status === 'active') {
+      btns = '<div class="row">'
+        + (i.code === 'ecart_signal' && i.wire
+            ? choices.map(c => `<button class="small" data-wire="${esc(i.wire)}" data-signal="${esc(c)}">Retenir « ${esc(c)} »</button>`).join('')
+            : '')
+        + `<button class="small" data-fp="${k}" data-mode="derogation" title="Écart accepté en connaissance de cause (surligné en gris)">Dérogation</button>`
+        + `<button class="small" data-fp="${k}" data-mode="ignore" title="Mettre de côté pour plus tard (surligné en orange)">Ignorer</button>`
+        + '</div>';
+    } else {
+      const unjust = i.status === 'derogation' && !(i.note || '').trim();
+      btns = `<div class="row">${i.note ? `<span class="cats">${esc(i.note)}</span>` : ''}`
+        + (unjust ? `<span class="err"><b>non justifiée</b></span><button class="small" data-justify="${k}">Justifier</button>` : '')
+        + `<button class="small" data-fp="${k}" data-mode="" title="L'erreur redevient à traiter">Rétablir</button></div>`;
+    }
+    const loc = i.locate ? ` loc" data-k="${k}" title="Cliquer pour localiser dans le plan` : '';
+    return `<div class="issue ${cls}${loc}">● ${esc(i.message)}${btns}</div>`;
+  };
+  html += active.map(x => item(x, x[0].severity === 'E' ? 'err' : 'warn')).join('');
+  if (derog.length) html += `<details open><summary class="derog"><b>Dérogations (${derog.length})</b></summary>${derog.map(x => item(x, 'derog')).join('')}</details>`;
+  if (ignored.length) html += `<details open><summary class="ign"><b>Ignorées (${ignored.length})</b></summary>${ignored.map(x => item(x, 'ign')).join('')}</details>`;
+  $('drc').innerHTML = html;
   $('drc').querySelectorAll('button[data-wire]').forEach(b =>
-    b.addEventListener('click', () => chooseSignal(b.dataset.wire, b.dataset.signal)));
+    b.addEventListener('click', ev => { ev.stopPropagation(); chooseSignal(b.dataset.wire, b.dataset.signal); }));
+  $('drc').querySelectorAll('button[data-justify]').forEach(b =>
+    b.addEventListener('click', ev => { ev.stopPropagation(); justify(issues[+b.dataset.justify]); }));
+  $('drc').querySelectorAll('button[data-fp]').forEach(b =>
+    b.addEventListener('click', ev => { ev.stopPropagation(); waive(issues[+b.dataset.fp], b.dataset.mode || null); }));
+  $('drc').querySelectorAll('.issue.loc').forEach(el =>
+    el.addEventListener('click', () => locate(issues[+el.dataset.k].locate)));
 
   const w = d.wires || [];
   $('wires').innerHTML = w.length
     ? '<table><tr><th>N°</th><th>Catégorie</th><th>De</th><th>Vers</th><th>Signal</th></tr>' +
       w.map(x => {
-        const sig = x.signal === '*' ? 'écart accepté' : (x.signal || (x.sa === x.sb ? x.sa : `${x.sa ?? '?'} ≠ ${x.sb ?? '?'}`));
-        return `<tr><td>${esc(x.number ?? '—')}</td><td>${esc(x.category)}</td><td>${esc(x.a || '?')}</td><td>${esc(x.b || '?')}</td><td>${esc(sig)}</td></tr>`;
+        const sig = x.signal === '*' ? 'dérogation' : (x.signal || (x.sa === x.sb ? x.sa : `${x.sa ?? '?'} ≠ ${x.sb ?? '?'}`));
+        return `<tr class="${x.locate ? 'loc' : ''}" data-k="${w.indexOf(x)}"><td>${esc(x.number ?? '—')}</td><td>${esc(x.category)}</td><td>${esc(x.a || '?')}</td><td>${esc(x.b || '?')}</td><td>${esc(sig)}</td></tr>`;
       }).join('') + '</table>'
     : '<div>Aucun fil tracé.</div>';
+  $('wires').querySelectorAll('tr.loc').forEach(el =>
+    el.addEventListener('click', () => locate(w[+el.dataset.k].locate)));
 }
 
-function reload(xml) { post({action:'load', xml, autosave:1}); }
+// ---- pont draw.io (wab-bridge.js) : localisation et routage sans rechargement
+function bridge() { try { return frame.contentWindow.wabBridge || null; } catch (e) { return null; } }
+
+function locate(spec) {
+  const b = bridge();
+  if (!spec || !b) { status(b ? 'Rien à localiser' : 'draw.io pas encore prêt', 'warn'); return; }
+  if (!b.locate(spec)) status('Élément introuvable dans le plan', 'warn');
+}
+
+let routing = false;
+async function routeMoved(ids) {
+  const b = bridge();
+  if (!b || routing) return;
+  routing = true;
+  try {
+    const r = await api('/api/route-page', {xml: b.pageXml(), moved: ids});
+    const n = b.applyRoutes(null, r.routes);
+    status(`${n} fil(s) reroutés` + (r.failed.length ? ` — ${r.failed.length} sans trajet possible` : ''), r.failed.length ? 'warn' : '');
+  } catch (e) { status('Routage : ' + e.message, 'err'); }
+  finally { routing = false; }
+}
+
+window.wabHost = {
+  onBridgeReady() {},
+  onCellsMoved(page, ids) { if ($('autoroute').checked) routeMoved(ids); },
+};
+try { $('autoroute').checked = localStorage.getItem('wab.autoroute') !== '0'; } catch (e) { $('autoroute').checked = true; }
+$('autoroute').addEventListener('change', () => { try { localStorage.setItem('wab.autoroute', $('autoroute').checked ? '1' : '0'); } catch (e) {} });
+
+async function loadDisplay() {
+  const d = await api('/api/display');
+  $('fmt').value = d.format || '';
+  $('cscale').value = Math.round(d.connector_scale * 100);
+  $('clear').value = d.route_clearance;
+  $('dispinfo').textContent = `Police minimale ${d.min_font_pt} pt ; formats ${d.formats.join(', ')}`;
+}
+
+// Après un rechargement, draw.io peut encore envoyer une sauvegarde automatique de l'ancien plan :
+// elle écraserait la décision qui vient d'être prise (numéros, signal retenu, dérogation).
+// On ignore donc les sauvegardes jusqu'à ce que draw.io confirme le chargement (événement « load »).
+let awaitingLoad = false, loadTimer = null, loadEvents = 0;
+function expectLoad() {
+  awaitingLoad = true;
+  clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => { awaitingLoad = false; }, 3000);   // sécurité : jamais bloqué
+}
+function reload(xml) { expectLoad(); post({action:'load', xml, autosave:1}); }
 
 async function loadPlan() {
   const p = await api('/api/plan');
   $('plan').textContent = p.path;
+  expectLoad();
   post({action:'load', xml:p.xml, autosave:1, title:p.path.split(/[\\/]/).pop()});
   showDrc(await api('/api/drc'));
 }
@@ -151,7 +263,24 @@ async function action(path, extra, done) {
 }
 
 function chooseSignal(wire, signal) {
-  action('/api/signal', {wire, signal}, () => status(signal === '*' ? 'Écart accepté' : `Signal retenu : ${signal}`));
+  action('/api/signal', {wire, signal}, () => status(`Signal retenu : ${signal} (étiquettes des broches mises à jour)`));
+}
+
+function justify(issue) {
+  const note = window.prompt('Justification de la dérogation :', issue.note || '');
+  if (note === null || !note.trim()) return;
+  action('/api/waive', {fp: issue.ref_fp || issue.fp, mode: 'derogation', note: note.trim()},
+         () => status('Dérogation justifiée'));
+}
+
+function waive(issue, mode) {
+  let note = '';
+  if (mode === 'derogation') {
+    note = window.prompt('Justification de la dérogation (facultative) :', '');
+    if (note === null) return;           // annulé
+  }
+  action('/api/waive', {fp: issue.fp, mode, note}, () =>
+    status({derogation: 'Dérogation enregistrée', ignore: 'Erreur ignorée'}[mode] || 'Erreur rétablie'));
 }
 
 $('btn-number').addEventListener('click', () => action('/api/number', null, r => {
@@ -159,11 +288,43 @@ $('btn-number').addEventListener('click', () => action('/api/number', null, r =>
   if (r.exhausted.length) msg += `\nPlus de numéro libre : ${r.exhausted.join(', ')}`;
   status(msg, r.exhausted.length ? 'err' : '');
 }));
+$('btn-route').addEventListener('click', () => action('/api/route', null, r =>
+  status(`${r.routed} fil(s) routés` + (r.failed.length ? ` — ${r.failed.length} sans trajet possible` : ''), r.failed.length ? 'warn' : '')));
+$('btn-display').addEventListener('click', () => {
+  status('Réorganisation du plan…');
+  action('/api/display', {format: $('fmt').value || null, connector_scale: (+$('cscale').value || 100) / 100,
+                          route_clearance: +$('clear').value || 0}, r => {
+    let msg = `${r.folios} folio(s) ${r.fmt}, échelle ${r.scale}` + (r.single ? ' : tout l\'équipement sur un folio' : '');
+    if (r.warnings.length) msg += '\n' + r.warnings.join('\n');
+    status(msg, r.warnings.length ? 'warn' : '');
+  });
+});
 $('btn-check').addEventListener('click', () => action('/api/check', null, r => status(`${r.marks} broche(s) surlignée(s) sur le calque DRC`)));
+function produced(label, path) {
+  const div = document.createElement('div');
+  div.innerHTML = `<button class="small">Ouvrir</button><span>${esc(label)} : ${esc(path.split(/[\\/]/).pop())}</span>`;
+  div.querySelector('button').addEventListener('click', () => api('/api/open', {path}).catch(e => status(e.message, 'err')));
+  $('files').prepend(div);
+  while ($('files').children.length > 4) $('files').lastChild.remove();
+}
+
 $('btn-export').addEventListener('click', async () => {
-  try { const r = await api('/api/export', {xml:lastXml}); status('Liste des fils écrite :\n' + r.path); }
+  try { const r = await api('/api/export', {xml:lastXml}); status('Liste des fils écrite'); produced('Liste des fils', r.path); }
   catch (e) { status(e.message, 'err'); }
 });
+
+async function exportPdf(doc, label) {
+  status(`Export ${label} en cours…`);
+  try { const r = await api('/api/pdf', {xml:lastXml, document:doc}, 300000); status(`${label} écrit`); produced(label, r.path); }
+  catch (e) { status(e.message, 'err'); }
+}
+$('btn-pdf-w').addEventListener('click', () => exportPdf('wiring', 'PDF câblage'));
+$('btn-pdf-s').addEventListener('click', () => exportPdf('synoptic', 'PDF synoptique'));
+$('btn-build').addEventListener('click', () => action('/api/build', null, r => {
+  let msg = `${r.folios} folio(s) ${r.fmt}, échelle ${r.scale} ; ${r.placed} élément(s) posé(s)`;
+  if (r.warnings.length) msg += '\n' + r.warnings.join('\n');
+  status(msg, r.warnings.length ? 'warn' : '');
+}));
 
 async function insertBoard(id, view) {
   const instance = document.querySelector(`[data-inst="${id}"]`).value.trim();
@@ -172,7 +333,8 @@ async function insertBoard(id, view) {
     reload(r.xml);
     showDrc(r);
     const rep = r.report;
-    status(`${rep.replaced ? 'Carte régénérée' : 'Carte ajoutée'} sur la page « ${rep.page} »` +
+    status(`${rep.replaced ? 'Carte régénérée' : 'Carte ajoutée'} sur le folio « ${rep.page} »` +
+           (rep.oversize ? ' — trop grande pour un folio à cette échelle' : '') +
            (rep.orphan_wires.length ? ` — ${rep.orphan_wires.length} fil(s) orphelin(s)` : ''),
            rep.orphan_wires.length ? 'err' : '');
   } catch (e) { status(e.message, 'err'); }
@@ -205,12 +367,14 @@ window.addEventListener('message', ev => {
   switch (msg.event) {
     case 'configure': configure(); break;
     case 'init': loadPlan(); break;
-    case 'autosave': savePlan(msg.xml); break;
-    case 'save': savePlan(msg.xml).then(() => post({action:'status', message:'Enregistré', modified:false})); break;
+    case 'load': awaitingLoad = false; clearTimeout(loadTimer); loadEvents++; break;
+    case 'autosave': if (!awaitingLoad) savePlan(msg.xml); break;
+    case 'save': if (!awaitingLoad) savePlan(msg.xml).then(() => post({action:'status', message:'Enregistré', modified:false})); break;
   }
 });
 
 loadBoards().catch(e => status(e.message, 'err'));
+loadDisplay().catch(e => status(e.message, 'err'));
 </script>
 </body>
 </html>

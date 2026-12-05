@@ -23,7 +23,7 @@ def test_insert_board_and_drc(tmp_path):
         r = _call(url, "/api/insert", {"board": "DEMO-IO", "view": "detailed"})
         assert r["report"]["replaced"] is False and "wab:pin:DEMO:P3:A2" in r["xml"]
         r = _call(url, "/api/insert", {"board": "DEMO-IO", "view": "simplified", "xml": r["xml"]})
-        assert r["report"]["page"] == "Synoptique" and r["errors"] == []
+        assert r["report"]["page"] == "Synoptique 1" and r["errors"] == []
     finally:
         httpd.shutdown()
 

@@ -207,9 +207,77 @@ class WireCategory(BaseModel):
         return ";".join(parts) + ";"
 
 
+FORMATS_MM = {"A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594), "A0": (1189, 841)}
+
+
+class DisplaySettings(BaseModel):
+    """Réglages d'affichage du plan.
+
+    Objectif par défaut : tout l'équipement sur un seul folio (synoptique-câblage
+    imprimable et lisible en laboratoire), dans le plus petit format qui respecte
+    la police minimale ; à défaut, plusieurs folios au plus grand format.
+    """
+    format: Optional[str] = None          # None = choisi automatiquement parmi `formats`
+    formats: list[str] = Field(default_factory=lambda: ["A3", "A2", "A1", "A0"])
+    min_font_pt: float = 7.0              # taille minimale des caractères à l'impression
+    connector_scale: float = 1.0          # taille d'affichage des connecteurs (1 = 100 %)
+    route_clearance: float = 12.0         # zone d'exclusion des fils autour des connecteurs (px)
+
+    @field_validator("format")
+    @classmethod
+    def _fmt(cls, v):
+        if v is not None and v not in FORMATS_MM:
+            raise ValueError(f"format inconnu {v} ({', '.join(FORMATS_MM)})")
+        return v
+
+    @field_validator("formats")
+    @classmethod
+    def _fmts(cls, v):
+        bad = [f for f in v if f not in FORMATS_MM]
+        if bad or not v:
+            raise ValueError(f"formats inconnus {bad} ({', '.join(FORMATS_MM)})")
+        return v
+
+    @field_validator("connector_scale")
+    @classmethod
+    def _cs(cls, v):
+        if not 0.3 <= v <= 3:
+            raise ValueError("connector_scale entre 0,3 et 3")
+        return v
+
+
 class BoardInstance(BaseModel):
     board: str                            # id de BoardType
     instance: str                         # préfixe de repère : OF1, INV2
+    connector_scale: Optional[float] = None   # taille propre à cette carte (sinon celle du plan)
+
+
+class Revision(BaseModel):
+    rev: str
+    date: str = ""
+    description: str = ""
+    author: str = ""
+
+
+class TitleBlock(BaseModel):
+    """Contenu du cartouche (identique sur tous les folios, sauf le n° de folio)."""
+    drawing_number: str = ""              # « U A586654 »
+    title: str = ""                       # « AMI Wiring Diagram »
+    subtitle: str = ""                    # « Autonomous Modular Inverter »
+    company: list[str] = Field(default_factory=list)   # lignes : raison sociale, adresse…
+    logo: Optional[str] = None            # image PNG/SVG locale, facultative
+    drawn: str = ""
+    checked: str = ""
+    approved: str = ""
+    date: str = ""
+    revisions: list[Revision] = Field(default_factory=list)
+
+
+class Terminal(BaseModel):
+    """Organe externe à un seul point : borne X1, goujon PE…"""
+    id: str                               # X1
+    label: str = ""                       # « +HV »
+    page: str = "wiring"                  # wiring | synoptic | both
 
 
 class Project(BaseModel):
@@ -219,7 +287,13 @@ class Project(BaseModel):
     default_category: str = "signal"
     categories: list[WireCategory] = Field(default_factory=list)
     instances: list[BoardInstance] = Field(default_factory=list)
+    terminals: list[Terminal] = Field(default_factory=list)
     signals: dict[str, str] = Field(default_factory=dict)  # nom projet : {"LV-P1/7": "BTMU_OK"}
+    title_block: TitleBlock = Field(default_factory=TitleBlock)
+    # le synoptique est un document distinct (ex. 586652) : son cartouche, à défaut celui du câblage
+    synoptic_title_block: Optional[TitleBlock] = None
+    folio_scale: Optional[float] = None   # None = calculée (voir DisplaySettings)
+    display: DisplaySettings = Field(default_factory=DisplaySettings)
 
     @model_validator(mode="after")
     def _check(self) -> "Project":

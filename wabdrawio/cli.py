@@ -11,6 +11,7 @@
     python -m wabdrawio number PLAN.drawio [--project P.yaml]            # numérote + renvois
     python -m wabdrawio drc PLAN.drawio [--project P.yaml] [--layer]     # contrôles (+ surlignage)
     python -m wabdrawio export PLAN.drawio -o fils.xlsx [--project P.yaml]
+    python -m wabdrawio pdf [PLAN.drawio] [--project P.yaml] [-o plan.pdf]    # folios A3 sans le calque DRC
     python -m wabdrawio import export.csv --board 586675 --col-connector RefDes --col-pin Pin --col-name Net
 """
 from __future__ import annotations
@@ -25,10 +26,14 @@ from .drawio.merge import merge_board, merge_board_into_pages
 from .drawio.mxlibrary import write_library
 from .drawio.reader import extract_wires
 from .drawio.wires import number_wires
-from .drc import run_drc, write_drc_layer
+from .decisions import apply_signal_labels
+from .drc import run_drc, write_derogation_box, write_drc_layer
 from .exports import export_wiring
 from .importers import diff_board, extract_pins, merge_into_board_yaml, read_table
 from .library import load_library, load_project
+from .pdf import export_pdf
+from .plan import build_plan
+from .settings import effective_display, save_plan_settings
 
 DEFAULT_ROOTS = ["library", "local_data"]
 
@@ -118,29 +123,36 @@ def cmd_plan(args) -> int:
     lib, _ = _lib(args)
     project = load_project(args.project)
     path = _plan_path(args, project)
-    if not path.exists():
-        write_drawio(path, [("Câblage", graph_model([])), ("Synoptique", graph_model([]))])
-    pages = read_models(path)
-    x = y = 40.0
-    row_h = 0.0
-    sx = sy = 40.0
-    for inst in project.instances:
-        board = _board(lib, inst.board)
-        det = draw_board_detailed(lib, board, inst.instance, render=args.render, lang=args.lang)
-        if x > 40 and x + det.width > args.width:
-            x, y, row_h = 40.0, y + row_h + 60, 0.0
-        rep = merge_board_into_pages(pages, det, "Câblage", (x, y))
-        if not rep.replaced:
-            x += det.width + 60
-            row_h = max(row_h, det.height)
-        syn = draw_board_simplified(board, inst.instance, lang=args.lang)
-        if not merge_board_into_pages(pages, syn, "Synoptique", (sx, sy)).replaced:
-            sx += syn.width + 60
-            if sx > args.width:
-                sx, sy = 40.0, sy + 300
-        print(f"  {inst.instance:<6} {inst.board} {'régénérée' if rep.replaced else 'posée'}")
+    pages = read_models(path) if path.exists() else []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if args.format or args.connector_scale:
+        save_plan_settings(path, format=args.format, connector_scale=args.connector_scale)
+    display = effective_display(project, path)
+    rep = build_plan(pages, lib, project, render=args.render, lang=args.lang, scale=args.scale,
+                     display=display, relayout=args.relayout or bool(args.format or args.connector_scale))
+    for label, pl in rep.placed:
+        print(f"  {label:<34} {'régénérée' if pl.report.replaced else 'posée'} sur {pl.page}")
+    for w in rep.warnings:
+        print(f"  ATTENTION {w}", file=sys.stderr)
     _save(path, pages)
-    print(f"{path} : {len(project.instances)} cartes")
+    print(f"{path} : {len(pages)} folio(s) {rep.fmt}, échelle {rep.scale:g}, "
+          f"connecteurs {display.connector_scale:.0%}"
+          + (", tout l'équipement sur un folio" if rep.single_folio else ""))
+    return 0
+
+
+def cmd_pdf(args) -> int:
+    project = load_project(args.project)
+    path = _plan_path(argparse.Namespace(file=args.file), project)
+    suffix = {"wiring": "_cablage", "synoptic": "_synoptique"}.get(args.document or "", "")
+    out = Path(args.output) if args.output else path.with_name(path.stem + suffix + ".pdf")
+    # encadré des dérogations à jour avant impression
+    lib, _ = _lib(args)
+    pages = read_models(path)
+    write_derogation_box(pages, run_drc(pages, lib, project))
+    _save(path, pages)
+    export_pdf(path, out, args.drawio, document=args.document)
+    print(f"{out} écrit")
     return 0
 
 
@@ -165,13 +177,18 @@ def cmd_drc(args) -> int:
     pages = read_models(path)
     issues = run_drc(pages, lib, project)
     for i in issues:
-        print(f"{'ERREUR' if i.severity == 'E' else 'avert.'} {i.code:<18} {i.message}")
+        kind = {"derogation": "dérog.", "ignore": "ignoré"}.get(i.status, "ERREUR" if i.severity == "E" else "avert.")
+        print(f"{kind:<7} {i.code:<18} {i.message}" + (f"  [{i.note}]" if i.note else ""))
     if args.layer:
+        apply_signal_labels(pages, project.signals)
         n = write_drc_layer(pages, issues)
+        write_derogation_box(pages, issues)
         _save(path, pages)
         print(f"calque DRC : {n} broche(s) surlignée(s)")
-    errors = sum(i.severity == "E" for i in issues)
-    print(f"{errors} erreur(s), {len(issues) - errors} avertissement(s)")
+    errors = sum(i.counts for i in issues)
+    waived = sum(i.status != "active" for i in issues)
+    warns = sum(i.severity == "A" and i.status == "active" for i in issues)
+    print(f"{errors} erreur(s), {warns} avertissement(s), {waived} dérogation(s) / ignorée(s)")
     return 1 if errors else 0
 
 
@@ -256,8 +273,17 @@ def main(argv=None) -> int:
     pl = with_project(sub.add_parser("plan", help="pose toutes les cartes du projet"), file_arg=False)
     pl.add_argument("-o", "--output")
     pl.add_argument("--render", choices=["ports", "table"], default="ports")
-    pl.add_argument("--width", type=float, default=3200, help="largeur max d'une rangée de cartes")
+    pl.add_argument("--scale", type=float, help="échelle des folios (défaut : projet, plan existant ou calculée)")
+    pl.add_argument("--format", choices=["A4", "A3", "A2", "A1", "A0"], help="format imposé (mémorisé pour ce plan)")
+    pl.add_argument("--connector-scale", type=float, help="taille des connecteurs, ex. 0.8 (mémorisée pour ce plan)")
+    pl.add_argument("--relayout", action="store_true", help="reprend la disposition des cartes (fils conservés)")
     pl.set_defaults(func=cmd_plan)
+
+    pf = with_project(sub.add_parser("pdf", help="export PDF des folios (draw.io desktop)"))
+    pf.add_argument("-o", "--output")
+    pf.add_argument("--drawio", help="chemin de draw.io desktop (défaut : recherche automatique)")
+    pf.add_argument("--document", choices=["wiring", "synoptic"], help="un seul document (défaut : tous les folios)")
+    pf.set_defaults(func=cmd_pdf)
 
     with_project(sub.add_parser("number", help="numérote les fils et pose les renvois")).set_defaults(func=cmd_number)
 
