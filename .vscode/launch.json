@@ -1,0 +1,57 @@
+{
+  // Lancement de WABdrawio depuis VS Code : onglet « Exécuter et déboguer » (Ctrl+Maj+D),
+  // choisir une configuration dans la liste, puis F5.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "WABdrawio : application (projet AMI)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "wabdrawio.app",
+      "args": ["--project", "local_data/projects/ami.yaml"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "WABdrawio : application (plan d'essai out/plan.drawio)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "wabdrawio.app",
+      "args": ["out/plan.drawio"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "WABdrawio : dans le navigateur (projet AMI)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "wabdrawio.app",
+      "args": ["--project", "local_data/projects/ami.yaml", "--browser"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "WABdrawio : ligne de commande (DRC du projet AMI)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "wabdrawio",
+      "args": ["drc", "--project", "local_data/projects/ami.yaml"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "WABdrawio : tests",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": ["-q"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": false
+    }
+  ]
+}

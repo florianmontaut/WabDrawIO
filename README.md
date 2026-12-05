@@ -33,6 +33,18 @@ refuse toute navigation hors de 127.0.0.1.
 Les broches sont rendues en « ports » par défaut (décision D1) ; le rendu
 table reste disponible avec `--render table`.
 
+## Lancer depuis VS Code
+
+1. Ouvrir le dossier du dépôt (Fichier > Ouvrir le dossier).
+2. Extension **Python** de Microsoft installée ; choisir l'interpréteur
+   Python 3.11 (Ctrl+Maj+P > « Python: Select Interpreter »).
+3. Onglet « Exécuter et déboguer » (Ctrl+Maj+D), choisir
+   « WABdrawio : application (projet AMI) », puis **F5**.
+
+Les configurations sont dans `.vscode/launch.json` (application, navigateur,
+DRC en ligne de commande, tests). On peut aussi taper les commandes
+ci-dessous dans le terminal de VS Code (Ctrl+ù), depuis le dossier du dépôt.
+
 ## Utilisation
 
 ```powershell
