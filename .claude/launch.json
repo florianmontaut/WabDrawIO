@@ -4,8 +4,27 @@
     {
       "name": "wabdrawio-app",
       "runtimeExecutable": "C:/Users/Flo/AppData/Local/Microsoft/WindowsApps/PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0/python.exe",
-      "runtimeArgs": ["-m", "wabdrawio.app.server", "out/plan.drawio", "--port", "8765"],
+      "runtimeArgs": [
+        "-m",
+        "wabdrawio.app.server",
+        "out/plan.drawio",
+        "--port",
+        "8765"
+      ],
       "port": 8765
+    },
+    {
+      "name": "wabdrawio-ami",
+      "runtimeExecutable": "C:/Users/Flo/AppData/Local/Microsoft/WindowsApps/PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "wabdrawio.app.server",
+        "--project",
+        "local_data/projects/ami.yaml",
+        "--port",
+        "8770"
+      ],
+      "port": 8770
     }
   ]
 }

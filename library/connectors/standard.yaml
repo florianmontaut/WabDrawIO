@@ -17,3 +17,10 @@ connector_types:
   - {id: M12_A5, family: M12, n_points: 5, caption: "M12: A-coded, 5 pins"}
   - {id: DSUB9_F, family: D-SUB, n_points: 9, gender: female, caption: "Female D-SUB9"}
   - {id: MOLEX_2x2, family: Molex, n_points: 4, caption: "Molex 2x2 pins"}
+  # --- ajouts J2 (plan de câblage AMI) ---
+  - {id: PC104_34, family: PC104, n_points: 34, caption: "PC104 34 pins"}
+  - {id: USB_B, family: USB, n_points: 6, caption: "USB: B type"}
+  - {id: M12_D4, family: M12, n_points: 4, caption: "Ethernet: M12"}
+  - {id: MOLEX_2x1, family: Molex, n_points: 2, caption: "MOLEX 2x1 pts"}
+  - {id: D3000_2x3, family: D3000, n_points: 6, numbering: AB_rows, caption: "D3000 2x3 pts"}
+  - {id: STUD, family: Borne, n_points: 1, caption: "Borne / goujon"}

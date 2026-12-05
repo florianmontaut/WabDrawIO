@@ -4,31 +4,40 @@
 <meta charset="utf-8">
 <title>WABdrawio</title>
 <style>
-  :root { --line:#c9ced6; --bg:#f4f6f9; --ink:#1d2330; --quiet:#5b6475; --accent:#1f5fbf; --err:#b42318; }
+  :root { --line:#c9ced6; --bg:#f4f6f9; --ink:#1d2330; --quiet:#5b6475; --accent:#1f5fbf; --err:#b42318; --warn:#9a6700; --ok:#1a7f37; }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; font:13px/1.4 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
-  #app { display:grid; grid-template-columns: 280px 1fr; grid-template-rows: 1fr 170px; height:100%; }
+  #app { display:grid; grid-template-columns: 280px 1fr; grid-template-rows: 1fr 220px; height:100%; }
   aside { grid-row: 1 / 3; border-right:1px solid var(--line); overflow:auto; padding:12px; background:#fff; }
   main { position:relative; }
   iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
-  footer { border-top:1px solid var(--line); overflow:auto; padding:8px 12px; background:#fff; }
+  footer { border-top:1px solid var(--line); overflow:hidden; background:#fff; display:grid; grid-template-columns: 1.2fr 1fr; }
+  footer > div { overflow:auto; padding:8px 12px; }
+  footer > div + div { border-left:1px solid var(--line); }
   h1 { font-size:15px; margin:0 0 2px; }
   h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--quiet); margin:16px 0 6px; }
+  footer h2 { margin-top:0; position:sticky; top:0; background:#fff; padding-bottom:4px; }
   .plan { color:var(--quiet); font-size:11.5px; word-break:break-all; }
   .board { border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:8px; }
   .board b { display:block; }
   .board small { color:var(--quiet); }
-  .row { display:flex; gap:6px; margin-top:6px; align-items:center; }
+  .row { display:flex; gap:6px; margin-top:6px; align-items:center; flex-wrap:wrap; }
   input[type=text] { width:64px; padding:3px 5px; border:1px solid var(--line); border-radius:4px; font:inherit; }
   button { padding:4px 8px; border:1px solid var(--accent); background:#fff; color:var(--accent); border-radius:4px; cursor:pointer; font:inherit; }
   button:hover { background:var(--accent); color:#fff; }
+  button.small { padding:1px 6px; font-size:11.5px; }
   select { font:inherit; padding:2px; }
-  #status { font-size:11.5px; color:var(--quiet); margin-top:8px; }
+  #status { font-size:11.5px; color:var(--quiet); margin-top:8px; white-space:pre-line; }
   .err { color:var(--err); }
-  table { border-collapse:collapse; font-size:12px; }
-  td, th { padding:2px 10px 2px 0; text-align:left; }
-  th { color:var(--quiet); font-weight:600; }
-  .cols { display:grid; grid-template-columns: 1fr 1fr; gap:24px; }
+  .warn { color:var(--warn); }
+  .okc { color:var(--ok); }
+  .issue { padding:3px 0; border-bottom:1px solid #eef0f3; }
+  .issue .row { margin-top:2px; }
+  table { border-collapse:collapse; font-size:12px; width:100%; }
+  td, th { padding:2px 8px 2px 0; text-align:left; vertical-align:top; }
+  th { color:var(--quiet); font-weight:600; position:sticky; top:22px; background:#fff; }
+  .cats { font-size:11.5px; color:var(--quiet); }
+  .cats span { display:inline-block; width:18px; height:3px; vertical-align:middle; margin-right:6px; }
 </style>
 </head>
 <body>
@@ -36,6 +45,13 @@
   <aside>
     <h1>WABdrawio</h1>
     <div class="plan" id="plan">…</div>
+    <h2>Fils</h2>
+    <div class="row">
+      <button id="btn-number" title="Numérote les fils sans numéro, applique le style de catégorie, pose les renvois">Numéroter</button>
+      <button id="btn-check" title="Surligne en rouge les broches en erreur (calque DRC)">Contrôler</button>
+      <button id="btn-export" title="Liste des fils et nomenclature de câblage (Excel)">Exporter</button>
+    </div>
+    <div class="cats" id="cats"></div>
     <h2>Rendu des connecteurs</h2>
     <select id="render">
       <option value="ports">Ports (décision D1)</option>
@@ -47,10 +63,8 @@
   </aside>
   <main><iframe id="drawio" title="draw.io"></iframe></main>
   <footer>
-    <div class="cols">
-      <div><h2 style="margin-top:0">Contrôles (DRC)</h2><div id="drc">—</div></div>
-      <div><h2 style="margin-top:0">Fils relus sur le plan</h2><div id="wires">—</div></div>
-    </div>
+    <div><h2>Contrôles (DRC)</h2><div id="drc">—</div></div>
+    <div><h2>Fils relus sur le plan</h2><div id="wires">—</div></div>
   </footer>
 </div>
 <script>
@@ -58,29 +72,61 @@ const frame = document.getElementById('drawio');
 const $ = id => document.getElementById(id);
 let lastXml = null;
 
-frame.src = '/drawio/index.html?embed=1&proto=json&configure=1&spin=1&stealth=1&lang=fr&saveAndExit=0&noExitBtn=1&libraries=1';
+frame.src = '/drawio/index.html?embed=1&proto=json&configure=1&spin=1&stealth=1&lang=fr&saveAndExit=0&noExitBtn=1&libraries=1&libs=wabfils;wabcartes';
+
+// sections WABdrawio (modèles de fils par catégorie + cartes) dans la barre de formes de draw.io
+async function configure() {
+  let libs = {};
+  try { libs = await api('/api/drawio-config'); } catch (e) { status('Bibliothèque draw.io : ' + e.message, 'err'); }
+  post({action:'configure', config:Object.assign({compressXml:false}, libs)});
+}
 
 function post(msg) { frame.contentWindow.postMessage(JSON.stringify(msg), '*'); }
-function status(text, isErr) { $('status').textContent = text; $('status').className = isErr ? 'err' : ''; }
+function status(text, cls) { $('status').textContent = text; $('status').className = cls || ''; }
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
-async function api(path, body) {
-  const res = await fetch(path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {});
+async function api(path, body, timeoutMs) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs || 60000);
+  const opts = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {};
+  opts.signal = ctl.signal;
+  let res;
+  try { res = await fetch(path, opts); } finally { clearTimeout(timer); }
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
 
 function showDrc(d) {
-  $('drc').innerHTML = d.errors.length
-    ? d.errors.map(e => `<div class="err">● ${esc(e)}</div>`).join('')
-    : '<div>Aucune erreur.</div>';
-  const w = d.wires;
+  const issues = d.issues || [];
+  const errs = issues.filter(i => i.severity === 'E').length;
+  const head = issues.length
+    ? `<div class="${errs ? 'err' : 'warn'}"><b>${errs} erreur(s), ${issues.length - errs} avertissement(s)</b></div>`
+    : '<div class="okc"><b>Aucune erreur.</b></div>';
+  $('drc').innerHTML = head + issues.map((i, k) => {
+    const choices = (i.choices || []).filter(c => c !== null && c !== undefined);
+    const btns = (i.code === 'ecart_signal' && i.wire)
+      ? '<div class="row">' + choices.map(c => c === '*'
+          ? `<button class="small" data-wire="${esc(i.wire)}" data-signal="*">Accepter l'écart</button>`
+          : `<button class="small" data-wire="${esc(i.wire)}" data-signal="${esc(c)}">Retenir « ${esc(c)} »</button>`).join('')
+        + (choices.includes('*') ? '' : `<button class="small" data-wire="${esc(i.wire)}" data-signal="*">Accepter l'écart</button>`)
+        + '</div>' : '';
+    return `<div class="issue ${i.severity === 'E' ? 'err' : 'warn'}">● ${esc(i.message)}${btns}</div>`;
+  }).join('');
+  $('drc').querySelectorAll('button[data-wire]').forEach(b =>
+    b.addEventListener('click', () => chooseSignal(b.dataset.wire, b.dataset.signal)));
+
+  const w = d.wires || [];
   $('wires').innerHTML = w.length
-    ? '<table><tr><th>Fil</th><th>De</th><th>Vers</th><th>Page</th></tr>' +
-      w.map(x => `<tr><td>${esc(x.label || x.id)}</td><td>${esc(x.a || '?')}</td><td>${esc(x.b || '?')}</td><td>${esc(x.page)}</td></tr>`).join('') + '</table>'
+    ? '<table><tr><th>N°</th><th>Catégorie</th><th>De</th><th>Vers</th><th>Signal</th></tr>' +
+      w.map(x => {
+        const sig = x.signal === '*' ? 'écart accepté' : (x.signal || (x.sa === x.sb ? x.sa : `${x.sa ?? '?'} ≠ ${x.sb ?? '?'}`));
+        return `<tr><td>${esc(x.number ?? '—')}</td><td>${esc(x.category)}</td><td>${esc(x.a || '?')}</td><td>${esc(x.b || '?')}</td><td>${esc(sig)}</td></tr>`;
+      }).join('') + '</table>'
     : '<div>Aucun fil tracé.</div>';
 }
+
+function reload(xml) { post({action:'load', xml, autosave:1}); }
 
 async function loadPlan() {
   const p = await api('/api/plan');
@@ -92,24 +138,54 @@ async function loadPlan() {
 async function savePlan(xml) {
   lastXml = xml;
   try { showDrc(await api('/api/plan', {xml})); status('Enregistré'); }
-  catch (e) { status('Échec de l\'enregistrement : ' + e.message, true); }
+  catch (e) { status('Échec de l\'enregistrement : ' + e.message, 'err'); }
 }
+
+async function action(path, extra, done) {
+  try {
+    const r = await api(path, Object.assign({xml:lastXml}, extra || {}));
+    if (r.xml) reload(r.xml);
+    showDrc(r);
+    done(r);
+  } catch (e) { status(e.message, 'err'); }
+}
+
+function chooseSignal(wire, signal) {
+  action('/api/signal', {wire, signal}, () => status(signal === '*' ? 'Écart accepté' : `Signal retenu : ${signal}`));
+}
+
+$('btn-number').addEventListener('click', () => action('/api/number', null, r => {
+  let msg = `${r.numbered.length} fil(s) numéroté(s), ${r.marks} broche(s) surlignée(s)`;
+  if (r.exhausted.length) msg += `\nPlus de numéro libre : ${r.exhausted.join(', ')}`;
+  status(msg, r.exhausted.length ? 'err' : '');
+}));
+$('btn-check').addEventListener('click', () => action('/api/check', null, r => status(`${r.marks} broche(s) surlignée(s) sur le calque DRC`)));
+$('btn-export').addEventListener('click', async () => {
+  try { const r = await api('/api/export', {xml:lastXml}); status('Liste des fils écrite :\n' + r.path); }
+  catch (e) { status(e.message, 'err'); }
+});
 
 async function insertBoard(id, view) {
   const instance = document.querySelector(`[data-inst="${id}"]`).value.trim();
   try {
     const r = await api('/api/insert', {board:id, view, instance, render:$('render').value, xml:lastXml});
-    post({action:'load', xml:r.xml, autosave:1});
+    reload(r.xml);
     showDrc(r);
     const rep = r.report;
     status(`${rep.replaced ? 'Carte régénérée' : 'Carte ajoutée'} sur la page « ${rep.page} »` +
            (rep.orphan_wires.length ? ` — ${rep.orphan_wires.length} fil(s) orphelin(s)` : ''),
-           rep.orphan_wires.length > 0);
-  } catch (e) { status(e.message, true); }
+           rep.orphan_wires.length ? 'err' : '');
+  } catch (e) { status(e.message, 'err'); }
 }
 
 async function loadBoards() {
-  const boards = await api('/api/boards');
+  let boards, project;
+  for (let attempt = 1; ; attempt++) {
+    try { [boards, project] = await Promise.all([api('/api/boards', null, 8000), api('/api/project', null, 8000)]); break; }
+    catch (e) { if (attempt >= 4) throw e; $('boards').textContent = `Chargement… (essai ${attempt + 1})`; }
+  }
+  $('cats').innerHTML = project.categories.map(c =>
+    `<div><span style="background:${esc(c.stroke_color)};height:${Math.max(2, c.stroke_width)}px"></span>${esc(c.label)} · ${c.numbers[0]}-${c.numbers[1]}</div>`).join('');
   $('boards').innerHTML = boards.map(b => `
     <div class="board">
       <b>${esc(b.title_fr)}</b><small>${esc(b.id)} · ${b.connectors} connecteurs</small>
@@ -127,14 +203,14 @@ window.addEventListener('message', ev => {
   if (ev.source !== frame.contentWindow || typeof ev.data !== 'string') return;
   let msg; try { msg = JSON.parse(ev.data); } catch { return; }
   switch (msg.event) {
-    case 'configure': post({action:'configure', config:{compressXml:false}}); break;
+    case 'configure': configure(); break;
     case 'init': loadPlan(); break;
     case 'autosave': savePlan(msg.xml); break;
     case 'save': savePlan(msg.xml).then(() => post({action:'status', message:'Enregistré', modified:false})); break;
   }
 });
 
-loadBoards().catch(e => status(e.message, true));
+loadBoards().catch(e => status(e.message, 'err'));
 </script>
 </body>
 </html>

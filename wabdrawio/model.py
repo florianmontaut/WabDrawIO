@@ -95,6 +95,28 @@ class Pin(BaseModel):
         return self
 
 
+def parse_pins_text(text: str, source: Optional[str] = None) -> list[dict]:
+    """Saisie compacte : une broche par ligne, « numéro nom », nom libre.
+
+        1 +15V
+        9 SENSE 15V
+        A10 Presence_a
+
+    Les lignes vides et celles qui commencent par # sont ignorées.
+    """
+    pins = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        n, _, name = line.partition(" ")
+        pin = {"n": n, "name": name.strip()}
+        if source:
+            pin["source"] = source
+        pins.append(pin)
+    return pins
+
+
 class BoardConnector(BaseModel):
     ref: str                              # P3
     type: str                             # id de ConnectorType
@@ -102,6 +124,15 @@ class BoardConnector(BaseModel):
     group: Optional[str] = None           # groupe de signaux (synoptique)
     layout: PinLayout = Field(default_factory=PinLayout)
     pins: list[Pin] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _pins_text(cls, data):
+        if isinstance(data, dict) and "pins_text" in data:
+            data = dict(data)
+            text = data.pop("pins_text")
+            data["pins"] = list(data.get("pins") or []) + parse_pins_text(text, data.pop("source", None))
+        return data
 
     @model_validator(mode="after")
     def _unique_pins(self) -> "BoardConnector":
@@ -143,6 +174,69 @@ class BoardType(BaseModel):
     def connector(self, ref: str) -> Optional[BoardConnector]:
         ref = ref.strip().upper()
         return next((c for c in self.connectors if c.ref.upper() == ref), None)
+
+
+class WireCategory(BaseModel):
+    """Catégorie de liaison : section de fil, nappe, barre de bus…
+
+    `numbers` est la plage de numérotation (norme maison, voir décision D5).
+    Une nappe `ribbon_1to1` se trace d'une broche 1 à une broche 1 et relie
+    toutes les broches de même numéro.
+    """
+    id: str
+    label: str
+    numbers: tuple[int, int]
+    kind: str = "wire"                    # wire | ribbon_1to1 | busbar
+    stroke_color: str = "#000000"
+    stroke_width: float = 1.5
+    dashed: bool = False
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in ("wire", "ribbon_1to1", "busbar"):
+            raise ValueError("kind : wire, ribbon_1to1 ou busbar")
+        return v
+
+    def edge_style(self) -> str:
+        parts = ["edgeStyle=orthogonalEdgeStyle", "rounded=0", "orthogonalLoop=1", "html=1",
+                 "endArrow=none", "startArrow=none", f"strokeColor={self.stroke_color}",
+                 f"strokeWidth={self.stroke_width}"]
+        if self.dashed:
+            parts.append("dashed=1")
+        return ";".join(parts) + ";"
+
+
+class BoardInstance(BaseModel):
+    board: str                            # id de BoardType
+    instance: str                         # préfixe de repère : OF1, INV2
+
+
+class Project(BaseModel):
+    id: str
+    title: str = ""
+    plan: Optional[str] = None            # chemin du .drawio du projet
+    default_category: str = "signal"
+    categories: list[WireCategory] = Field(default_factory=list)
+    instances: list[BoardInstance] = Field(default_factory=list)
+    signals: dict[str, str] = Field(default_factory=dict)  # nom projet : {"LV-P1/7": "BTMU_OK"}
+
+    @model_validator(mode="after")
+    def _check(self) -> "Project":
+        ids = [c.id for c in self.categories]
+        if self.categories and self.default_category not in ids:
+            raise ValueError(f"catégorie par défaut inconnue : {self.default_category}")
+        ranges = sorted((c.numbers, c.id) for c in self.categories)
+        for (a, ida), (b, idb) in zip(ranges, ranges[1:]):
+            if b[0] <= a[1]:
+                raise ValueError(f"plages de numéros qui se chevauchent : {ida} {a} et {idb} {b}")
+        return self
+
+    def category(self, cid: Optional[str]) -> Optional[WireCategory]:
+        return next((c for c in self.categories if c.id == cid), None)
+
+    def category_for_number(self, n: int) -> Optional[WireCategory]:
+        return next((c for c in self.categories if c.numbers[0] <= n <= c.numbers[1]), None)
 
 
 class Library(BaseModel):

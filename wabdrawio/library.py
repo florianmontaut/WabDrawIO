@@ -13,7 +13,7 @@ from typing import Iterable
 
 import yaml
 
-from .model import BoardType, ConnectorType, Library
+from .model import BoardType, ConnectorType, Library, Project
 
 
 class LibraryError(Exception):
@@ -50,3 +50,29 @@ def load_library(roots: Iterable[str | Path]) -> Library:
                 raise LibraryError(f"{f}: {exc}") from exc
             lib.boards[board.id] = board
     return lib
+
+
+DEFAULT_PROJECT = Path(__file__).resolve().parents[1] / "library" / "projects" / "default.yaml"
+
+
+def load_project(path: str | Path | None = None) -> Project:
+    """Charge un projet ; sans chemin, le projet par défaut (catégories de fils seules).
+
+    Un projet peut hériter des catégories d'un autre fichier : `categories_from: default.yaml`.
+    """
+    path = Path(path) if path else DEFAULT_PROJECT
+    data = _read_yaml(path).get("project")
+    if not data:
+        raise LibraryError(f"{path}: clé 'project' absente")
+    base = data.pop("categories_from", None)
+    if base and not data.get("categories"):
+        base_path = (path.parent / base) if not Path(base).is_absolute() else Path(base)
+        if not base_path.exists():
+            base_path = DEFAULT_PROJECT.parent / base
+        base_data = _read_yaml(base_path)["project"]
+        data["categories"] = base_data.get("categories", [])
+        data.setdefault("default_category", base_data.get("default_category", "signal"))
+    try:
+        return Project(**data)
+    except Exception as exc:
+        raise LibraryError(f"{path}: {exc}") from exc

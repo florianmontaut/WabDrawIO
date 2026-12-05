@@ -1,0 +1,217 @@
+"""Contrôles de cohérence du plan de câblage (DRC, exigence EF-12).
+
+Règles :
+  E fil_non_accroche     une extrémité n'est pas sur une broche
+  E broche_inconnue      la broche n'existe pas dans la bibliothèque (carte absente, broche supprimée)
+  E broche_nc            fil sur une broche NC ou REMOVED
+  E numero_double        deux fils portent le même numéro
+  E numero_hors_plage    numéro hors de la plage de sa catégorie
+  E nappe_incompatible   nappe 1:1 entre connecteurs de tailles différentes, ou pas de broche 1 à 1
+  E ecart_signal         noms différents aux deux bouts (fil ou conducteur de nappe), non tranché
+  A sans_numero          fil pas encore numéroté
+  A broche_multiple      plusieurs fils sur la même broche
+  E bibliotheque         erreur de la bibliothèque elle-même
+
+Un écart de signal est tranché en renseignant `wab_signal` sur le fil (un des
+deux noms, ou « * » pour accepter l'écart). Les broches en cause sont
+surlignées en rouge sur le calque « DRC » du plan.
+"""
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+from dataclasses import asdict, dataclass, field
+from typing import Optional
+
+from .drawio.reader import CellInfo, index_cells
+from .drawio.wires import PlanWire, category_of, conn_of, plan_wires, split_pin
+from .model import Library, Pin, PinKind, Project
+
+DRC_LAYER = "wab:layer:drc"
+
+
+@dataclass
+class Issue:
+    severity: str            # E (erreur) | A (avertissement)
+    code: str
+    message: str
+    page: str = ""
+    wire: Optional[str] = None
+    pins: list[str] = field(default_factory=list)
+    choices: list[str] = field(default_factory=list)   # noms proposés pour trancher un écart
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class PlanIndex:
+    """Ce que le plan contient : cartes posées, broches dessinées, fils."""
+    instances: dict[str, str] = field(default_factory=dict)          # LV -> 586675
+    pin_cells: dict[str, tuple[str, CellInfo, dict]] = field(default_factory=dict)  # LV-P3/A6 -> (page, cell, cells)
+    wires: list[PlanWire] = field(default_factory=list)
+
+
+def index_plan(pages: list) -> PlanIndex:
+    idx = PlanIndex()
+    for name, model in pages:
+        cells = index_cells(model)
+        for c in cells.values():
+            if c.data.get("wab_type") == "board" and c.data.get("wab_view") == "detailed":
+                idx.instances[c.data["wab_instance"]] = c.data["wab_board"]
+            elif c.data.get("wab_type") == "pin":
+                idx.pin_cells.setdefault(c.data["wab_pin"], (name, c, cells))
+        idx.wires += plan_wires(name, cells)
+    return idx
+
+
+def lib_pin(lib: Library, idx: PlanIndex, pin_ref: str) -> Optional[Pin]:
+    inst, ref, n = split_pin(pin_ref)
+    board = lib.boards.get(idx.instances.get(inst, ""))
+    conn = board.connector(ref) if board else None
+    return conn.pin(n) if conn else None
+
+
+def signal_name(lib: Library, project: Project, idx: PlanIndex, pin_ref: str) -> Optional[str]:
+    if pin_ref in project.signals:
+        return project.signals[pin_ref]
+    p = lib_pin(lib, idx, pin_ref)
+    return p.name if p else None
+
+
+def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
+    idx = index_plan(pages)
+    issues: list[Issue] = [Issue("E", "bibliotheque", f"Bibliothèque : {e}") for e in lib.check()]
+
+    numbers: dict[int, list[PlanWire]] = {}
+    pin_use: dict[str, list[PlanWire]] = {}
+    for w in idx.wires:
+        tag = f"Fil {w.number}" if w.number is not None else f"Fil {w.id}"
+        cat = category_of(w, project)
+        if not w.complete:
+            issues.append(Issue("E", "fil_non_accroche", f"{tag} : extrémité non accrochée à une broche",
+                                w.page, w.id, [p for p in (w.a, w.b) if p]))
+        bad_end = False
+        for end in (w.a, w.b):
+            if not end:
+                continue
+            pin_use.setdefault(end, []).append(w)
+            p = lib_pin(lib, idx, end)
+            if p is None:
+                bad_end = True
+                issues.append(Issue("E", "broche_inconnue", f"{tag} : {end} absente de la bibliothèque", w.page, w.id, [end]))
+            elif p.kind in (PinKind.NC, PinKind.REMOVED) and cat.kind != "ribbon_1to1":
+                issues.append(Issue("E", "broche_nc", f"{tag} : {end} est {p.kind.value.upper()}", w.page, w.id, [end]))
+        if w.number is None:
+            issues.append(Issue("A", "sans_numero", f"{tag} : pas encore numéroté", w.page, w.id))
+        else:
+            numbers.setdefault(w.number, []).append(w)
+            if not (cat.numbers[0] <= w.number <= cat.numbers[1]):
+                issues.append(Issue("E", "numero_hors_plage",
+                                    f"{tag} : hors plage {cat.numbers[0]}-{cat.numbers[1]} de « {cat.label} »", w.page, w.id))
+        if w.complete and not bad_end:
+            if cat.kind == "ribbon_1to1":
+                issues += _check_ribbon(w, tag, lib, project, idx)
+            elif not w.signal:
+                sa, sb = signal_name(lib, project, idx, w.a), signal_name(lib, project, idx, w.b)
+                if sa != sb:
+                    issues.append(Issue("E", "ecart_signal", f"{tag} : {w.a} « {sa} » ≠ {w.b} « {sb} »",
+                                        w.page, w.id, [w.a, w.b], [sa, sb]))
+
+    for n, ws in numbers.items():
+        if len(ws) > 1:
+            issues.append(Issue("E", "numero_double", f"Numéro {n} porté par {len(ws)} fils", ws[0].page, ws[0].id,
+                                [p for w in ws for p in (w.a, w.b) if p]))
+    for pin, ws in pin_use.items():
+        if len(ws) > 1:
+            nums = ", ".join(str(w.number or w.id) for w in ws)
+            issues.append(Issue("A", "broche_multiple", f"{pin} reçoit {len(ws)} fils ({nums})", ws[0].page, ws[0].id, [pin]))
+    return issues
+
+
+def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: PlanIndex) -> list[Issue]:
+    ia, ra, na = split_pin(w.a)
+    ib, rb, nb = split_pin(w.b)
+    if na != "1" or nb != "1":
+        return [Issue("E", "nappe_incompatible", f"{tag} : une nappe 1:1 se trace de broche 1 à broche 1 ({w.a} - {w.b})",
+                      w.page, w.id, [w.a, w.b])]
+    ba, bb = lib.boards.get(idx.instances.get(ia, "")), lib.boards.get(idx.instances.get(ib, ""))
+    ca, cb = (ba.connector(ra) if ba else None), (bb.connector(rb) if bb else None)
+    if not ca or not cb:
+        return []
+    if len(ca.pins) != len(cb.pins):
+        return [Issue("E", "nappe_incompatible", f"{tag} : {conn_of(w.a)} ({len(ca.pins)} br.) et "
+                      f"{conn_of(w.b)} ({len(cb.pins)} br.) n'ont pas le même nombre de broches", w.page, w.id, [w.a, w.b])]
+    if w.signal:
+        return []
+    diffs, pins = [], []
+    for p in ca.sorted_pins():
+        q = cb.pin(p.n)
+        ref_a, ref_b = f"{conn_of(w.a)}/{p.n}", f"{conn_of(w.b)}/{p.n}"
+        sa = project.signals.get(ref_a, p.name)
+        sb = project.signals.get(ref_b, q.name if q else None)
+        if sa != sb:
+            diffs.append(f"{p.n} : {sa} ≠ {sb}")
+            pins += [ref_a, ref_b]
+    if not diffs:
+        return []
+    shown = " ; ".join(diffs[:6]) + (f" ; … (+{len(diffs) - 6})" if len(diffs) > 6 else "")
+    return [Issue("E", "ecart_signal", f"{tag} (nappe {conn_of(w.a)} ↔ {conn_of(w.b)}) : {len(diffs)} écart(s) : {shown}",
+                  w.page, w.id, pins, ["*"])]
+
+
+# --------------------------------------------------------------------------
+# Calque DRC : surlignage des broches en cause
+# --------------------------------------------------------------------------
+def _abs_xy(cells: dict[str, CellInfo], cid: str) -> tuple[float, float, float, float]:
+    x = y = 0.0
+    w = h = 0.0
+    cur = cells.get(cid)
+    first = True
+    while cur is not None and cur.parent not in (None, "0"):
+        cell = cur.elem if cur.elem.tag == "mxCell" else cur.elem.find("mxCell")
+        g = cell.find("mxGeometry") if cell is not None else None
+        if g is not None:
+            x += float(g.get("x", 0))
+            y += float(g.get("y", 0))
+            if first:
+                w, h = float(g.get("width", 0)), float(g.get("height", 0))
+        first = False
+        parent = cells.get(cur.parent)
+        if parent is None or parent.parent == "0":  # calque atteint
+            break
+        cur = parent
+    return x, y, w, h
+
+
+def write_drc_layer(pages: list, issues: list[Issue]) -> int:
+    """Remplace le calque DRC de chaque page ; renvoie le nombre de surlignages."""
+    flagged: dict[str, str] = {}
+    for i in issues:
+        if i.severity == "E":
+            for p in i.pins:
+                flagged.setdefault(p, i.message)
+    count = 0
+    for name, model in pages:
+        root = model.find("root")
+        cells = index_cells(model)
+        for c in list(cells.values()):
+            if c.id == DRC_LAYER or c.parent == DRC_LAYER:
+                root.remove(c.elem)
+        cells = index_cells(model)
+        pins_here = {c.data["wab_pin"]: c for c in cells.values() if c.data.get("wab_type") == "pin"}
+        marks = [(ref, pins_here[ref]) for ref in flagged if ref in pins_here]
+        if not marks:
+            continue
+        # calque verrouillé, au-dessus du dessin : on ne peut ni y dessiner ni déplacer les marques
+        ET.SubElement(root, "mxCell", {"id": DRC_LAYER, "value": "DRC", "style": "locked=1;", "parent": "0"})
+        for ref, cell in marks:
+            x, y, w, h = _abs_xy(cells, cell.id)
+            obj = ET.SubElement(root, "object", {"label": "", "tooltip": flagged[ref], "wab_type": "drc_mark",
+                                                 "id": f"wab:drc:{ref}"})
+            r = ET.SubElement(obj, "mxCell", {
+                "parent": DRC_LAYER, "vertex": "1",
+                "style": "rounded=0;fillColor=#FF0000;opacity=35;strokeColor=#FF0000;strokeWidth=2;connectable=0;"})
+            ET.SubElement(r, "mxGeometry", {"x": f"{x - 2:.1f}", "y": f"{y - 2:.1f}",
+                                            "width": f"{w + 4:.1f}", "height": f"{h + 4:.1f}", "as": "geometry"})
+            count += 1
+    return count

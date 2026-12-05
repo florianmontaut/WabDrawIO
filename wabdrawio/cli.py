@@ -5,6 +5,13 @@
     python -m wabdrawio compare 586675 -o out/D1_table_vs_ports.drawio
     python -m wabdrawio library -o out/wabdrawio_lib.xml
     python -m wabdrawio wires out/586675.drawio
+
+    # J2 - projet, fils, contrôles, exports
+    python -m wabdrawio plan --project local_data/projects/ami.yaml      # pose toutes les cartes du projet
+    python -m wabdrawio number PLAN.drawio [--project P.yaml]            # numérote + renvois
+    python -m wabdrawio drc PLAN.drawio [--project P.yaml] [--layer]     # contrôles (+ surlignage)
+    python -m wabdrawio export PLAN.drawio -o fils.xlsx [--project P.yaml]
+    python -m wabdrawio import export.csv --board 586675 --col-connector RefDes --col-pin Pin --col-name Net
 """
 from __future__ import annotations
 
@@ -13,11 +20,15 @@ import sys
 from pathlib import Path
 
 from .drawio.board import draw_board_detailed, draw_board_simplified
-from .drawio.core import graph_model, write_drawio
-from .drawio.merge import merge_board
+from .drawio.core import graph_model, mxfile, read_models, to_string, write_drawio
+from .drawio.merge import merge_board, merge_board_into_pages
 from .drawio.mxlibrary import write_library
 from .drawio.reader import extract_wires
-from .library import load_library
+from .drawio.wires import number_wires
+from .drc import run_drc, write_drc_layer
+from .exports import export_wiring
+from .importers import diff_board, extract_pins, merge_into_board_yaml, read_table
+from .library import load_library, load_project
 
 DEFAULT_ROOTS = ["library", "local_data"]
 
@@ -91,6 +102,116 @@ def cmd_wires(args) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- J2
+def _save(path: Path, pages) -> None:
+    path.write_text(to_string(mxfile(pages)), encoding="utf-8")
+
+
+def _plan_path(args, project) -> Path:
+    p = getattr(args, "file", None) or getattr(args, "output", None) or project.plan
+    if not p:
+        sys.exit("Plan non précisé (argument ou champ 'plan' du projet)")
+    return Path(p)
+
+
+def cmd_plan(args) -> int:
+    lib, _ = _lib(args)
+    project = load_project(args.project)
+    path = _plan_path(args, project)
+    if not path.exists():
+        write_drawio(path, [("Câblage", graph_model([])), ("Synoptique", graph_model([]))])
+    pages = read_models(path)
+    x = y = 40.0
+    row_h = 0.0
+    sx = sy = 40.0
+    for inst in project.instances:
+        board = _board(lib, inst.board)
+        det = draw_board_detailed(lib, board, inst.instance, render=args.render, lang=args.lang)
+        if x > 40 and x + det.width > args.width:
+            x, y, row_h = 40.0, y + row_h + 60, 0.0
+        rep = merge_board_into_pages(pages, det, "Câblage", (x, y))
+        if not rep.replaced:
+            x += det.width + 60
+            row_h = max(row_h, det.height)
+        syn = draw_board_simplified(board, inst.instance, lang=args.lang)
+        if not merge_board_into_pages(pages, syn, "Synoptique", (sx, sy)).replaced:
+            sx += syn.width + 60
+            if sx > args.width:
+                sx, sy = 40.0, sy + 300
+        print(f"  {inst.instance:<6} {inst.board} {'régénérée' if rep.replaced else 'posée'}")
+    _save(path, pages)
+    print(f"{path} : {len(project.instances)} cartes")
+    return 0
+
+
+def cmd_number(args) -> int:
+    project = load_project(args.project)
+    path = _plan_path(args, project)
+    pages = read_models(path)
+    rep = number_wires(pages, project)
+    _save(path, pages)
+    for line in rep.numbered:
+        print(f"  {line}")
+    for c in rep.exhausted:
+        print(f"  ATTENTION plus de numéro libre : {c}", file=sys.stderr)
+    print(f"{len(rep.numbered)} fil(s) numéroté(s)")
+    return 1 if rep.exhausted else 0
+
+
+def cmd_drc(args) -> int:
+    lib, _ = _lib(args)
+    project = load_project(args.project)
+    path = _plan_path(args, project)
+    pages = read_models(path)
+    issues = run_drc(pages, lib, project)
+    for i in issues:
+        print(f"{'ERREUR' if i.severity == 'E' else 'avert.'} {i.code:<18} {i.message}")
+    if args.layer:
+        n = write_drc_layer(pages, issues)
+        _save(path, pages)
+        print(f"calque DRC : {n} broche(s) surlignée(s)")
+    errors = sum(i.severity == "E" for i in issues)
+    print(f"{errors} erreur(s), {len(issues) - errors} avertissement(s)")
+    return 1 if errors else 0
+
+
+def cmd_export(args) -> int:
+    lib, _ = _lib(args)
+    project = load_project(args.project)
+    path = _plan_path(argparse.Namespace(file=args.file), project)
+    out = export_wiring(args.output, read_models(path), lib, project)
+    print(f"{out} écrit")
+    return 0
+
+
+def cmd_import(args) -> int:
+    rows = read_table(args.table, args.sheet)
+    res = extract_pins(rows, args.col_connector, args.col_pin, args.col_name, args.filter)
+    lib = load_library(args.roots or DEFAULT_ROOTS)
+    board = lib.boards.get(args.board)
+    for d in diff_board(board, res.pins):
+        if d.empty():
+            print(f"  {d.connector} : inchangé")
+            continue
+        print(f"  {d.connector} : +{len(d.added)} -{len(d.removed)} ~{len(d.renamed)}")
+        for line in d.added:
+            print(f"      + {line}")
+        for line in d.removed:
+            print(f"      - {line}")
+        for line in d.renamed:
+            print(f"      ~ {line}")
+    for s in res.skipped:
+        print(f"  ignoré : {s}")
+    if args.dry_run:
+        print("(simulation : rien n'est écrit)")
+        return 0
+    target = Path(args.out_dir) / f"{args.board}.yaml"
+    merge_into_board_yaml(target, res.pins, f"import {Path(args.table).name}", args.board,
+                          args.name or "", args.prefix or "")
+    print(f"{target} mis à jour ({sum(len(p) for p in res.pins.values())} broches)")
+    return 0
+
+
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):  # console Windows en cp1252
         try:
@@ -125,6 +246,42 @@ def main(argv=None) -> int:
     w = sub.add_parser("wires")
     w.add_argument("file")
     w.set_defaults(func=cmd_wires)
+
+    def with_project(sp, file_arg=True):
+        if file_arg:
+            sp.add_argument("file", nargs="?", help="plan .drawio (défaut : champ 'plan' du projet)")
+        sp.add_argument("--project", help="projet YAML (défaut : catégories par défaut)")
+        return sp
+
+    pl = with_project(sub.add_parser("plan", help="pose toutes les cartes du projet"), file_arg=False)
+    pl.add_argument("-o", "--output")
+    pl.add_argument("--render", choices=["ports", "table"], default="ports")
+    pl.add_argument("--width", type=float, default=3200, help="largeur max d'une rangée de cartes")
+    pl.set_defaults(func=cmd_plan)
+
+    with_project(sub.add_parser("number", help="numérote les fils et pose les renvois")).set_defaults(func=cmd_number)
+
+    d = with_project(sub.add_parser("drc", help="contrôles du plan"))
+    d.add_argument("--layer", action="store_true", help="écrit le calque DRC de surlignage")
+    d.set_defaults(func=cmd_drc)
+
+    e = with_project(sub.add_parser("export", help="liste des fils et nomenclature (Excel)"))
+    e.add_argument("-o", "--output", required=True)
+    e.set_defaults(func=cmd_export)
+
+    im = sub.add_parser("import", help="importe des brochages depuis un CSV / Excel")
+    im.add_argument("table")
+    im.add_argument("--board", required=True)
+    im.add_argument("--sheet")
+    im.add_argument("--col-connector", default="Connecteur")
+    im.add_argument("--col-pin", default="Broche")
+    im.add_argument("--col-name", default="Nom")
+    im.add_argument("--filter", help=r"regex sur le repère, ex. '^(P|J)\d+$'")
+    im.add_argument("--out-dir", default="local_data/boards")
+    im.add_argument("--name")
+    im.add_argument("--prefix")
+    im.add_argument("--dry-run", action="store_true")
+    im.set_defaults(func=cmd_import)
 
     args = p.parse_args(argv)
     return args.func(args)
