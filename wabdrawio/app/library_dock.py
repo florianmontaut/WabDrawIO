@@ -283,7 +283,7 @@ class InsertConnectorDialog(QtWidgets.QDialog):
         lay = QtWidgets.QVBoxLayout(self)
         lay.addLayout(form)
         lay.addWidget(buttons)
-        from .window import fit_buttons
+        from .widgets import fit_buttons
         fit_buttons(self)
         self.resize(420, 420)
 
@@ -342,7 +342,7 @@ class ConnectorGeneratorDialog(QtWidgets.QDialog):
         lay.addLayout(form)
         lay.addWidget(self.error)
         lay.addWidget(self.buttons)
-        from .window import fit_buttons
+        from .widgets import fit_buttons
         fit_buttons(self)
         self.resize(460, 0)
         self.family.currentTextChanged.connect(self._family_changed)
@@ -462,7 +462,7 @@ class UpdateDialog(QtWidgets.QDialog):
         lay.addWidget(label)
         lay.addWidget(self.tree, 1)
         lay.addWidget(buttons)
-        from .window import fit_buttons
+        from .widgets import fit_buttons
         fit_buttons(self)
         self.resize(640, 420)
 

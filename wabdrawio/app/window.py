@@ -24,6 +24,7 @@ from .. import __version__
 from ..library import load_library
 from ..project_store import create_plan, new_project, templates, update_title_block
 from .server import ROOT
+from .widgets import fit_buttons  # noqa: F401 (réexporté)
 
 APP_NAME = "WABdrawio"
 MAX_RECENT = 8
@@ -195,17 +196,6 @@ class PropertiesDialog(QtWidgets.QDialog):
         return out
 
 
-def fit_buttons(dialog: QtWidgets.QWidget, margin: int = 36) -> int:
-    """Largeur minimale de chaque bouton d'après son texte (le thème ajoute des marges que
-    la taille calculée par Qt ne compte pas toujours : texte tronqué) ; renvoie leur somme."""
-    total = 0
-    for button in dialog.findChildren(QtWidgets.QPushButton):
-        width = button.fontMetrics().horizontalAdvance(button.text().replace("&", "")) + margin
-        button.setMinimumWidth(max(button.minimumWidth(), width))
-        total += button.minimumWidth()
-    return total
-
-
 class StartDialog(QtWidgets.QDialog):
     """Accueil sans plan : nouveau plan, ouvrir, ou plan d'essai."""
 
@@ -298,6 +288,8 @@ class MainWindow(QtWidgets.QMainWindow):
         b = bar.addMenu("&Bibliothèque")
         self.menu_library = b
         self.act_newconn = b.addAction("&Nouveau connecteur…")
+        self.act_import_csv = b.addAction("Importer une carte : export &Zuken (CSV)…")
+        self.act_import_pdf = b.addAction("Importer une carte : &schéma PDF…")
         self.act_update = b.addAction("&Mettre à jour le plan depuis la bibliothèque…")
         b.addSeparator()
         self.act_libdir = b.addAction("&Dossier de la bibliothèque…")
@@ -340,6 +332,8 @@ class Controller:
         self.dock.toggleViewAction().setText("&Catalogue")
         w.act_newconn.triggered.connect(lambda: self.dock.new_connector())
         w.act_update.triggered.connect(lambda: show_update(w, self.state, self.run_js))
+        w.act_import_csv.triggered.connect(lambda: self.import_board("csv"))
+        w.act_import_pdf.triggered.connect(lambda: self.import_board("pdf"))
         self._refresh()
 
     # ------------------------------------------------------------ utilitaires
@@ -413,6 +407,17 @@ class Controller:
             finish(pages, updated, scale, fmt)
             self.state.plan.write_text(to_string(mxfile(pages)), encoding="utf-8")
         self.w.load()
+
+    def import_board(self, kind: str):
+        from .board_import_dialog import import_board
+        start = Path(self.settings.values.get("import_dir") or Path.home())
+        saved, source = import_board(self.w, kind, self.state.raw_library(), self.ensure_library(), start)
+        if source:
+            self.settings.values["import_dir"] = str(source.parent)
+            self.settings.save()
+        if saved:
+            self.dock.refresh()
+            self.status(f"Carte enregistrée dans ma bibliothèque : {saved.name}")
 
     def choose_library(self):
         folder = QtWidgets.QFileDialog.getExistingDirectory(self.w, "Dossier de la bibliothèque",

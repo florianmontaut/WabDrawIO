@@ -12,8 +12,8 @@ if not exist vendor\drawio\index.html (
 python -m qtsocle.build main.py --name WABdrawio --data library --data vendor --data wabdrawio\app\static ^
   --onedir --collect-data qdarktheme --add-data "docs\guide_utilisateur.md;docs" ^
   --exclude-module pytest --exclude-module scipy --exclude-module matplotlib --exclude-module sphinx ^
-  --exclude-module babel --exclude-module h5py --exclude-module PIL --exclude-module IPython ^
-  --exclude-module pandas --exclude-module tkinter --exclude-module cryptography --exclude-module docutils ^
+  --exclude-module babel --exclude-module h5py --exclude-module IPython ^
+  --exclude-module pandas --exclude-module tkinter --exclude-module docutils ^
   --exclude-module pythonwin --exclude-module win32com --exclude-module jedi
 if errorlevel 1 exit /b 1
 python tools\prune_dist.py dist\WABdrawio

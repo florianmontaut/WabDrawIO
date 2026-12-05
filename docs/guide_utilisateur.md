@@ -39,6 +39,7 @@ La fenêtre réunit à gauche les commandes, au centre draw.io, en bas le contr�
 | Fichier | Propriétés du projet… | cartouche du plan (n°, titres, dessinateur, vérificateur, approbateur, société) |
 | Bibliothèque | Catalogue | affiche ou masque le panneau de la bibliothèque (§ 1 bis) |
 | Bibliothèque | Nouveau connecteur… | générateur par famille (M12, M8, SUB-D, HE10, Han D / E / A, D3000…) |
+| Bibliothèque | Importer une carte : export Zuken (CSV)… / schéma PDF… | crée ou met à jour une carte de ma bibliothèque (§ 1 ter) |
 | Bibliothèque | Mettre à jour le plan depuis la bibliothèque… | différences entre les copies du plan et la bibliothèque, reprise des objets cochés |
 | Bibliothèque | Dossier de la bibliothèque… | choisit le dossier des connecteurs, cartes et gabarits (local par défaut, réseau plus tard) |
 | Aide | Guide utilisateur, À propos | ce guide ; version et dossiers utilisés |
@@ -72,6 +73,37 @@ objet posé dans le plan. Filtre sur la référence, la désignation, la famille
   modification de la bibliothèque ne le change pas tant qu'on ne demande pas
   « Mettre à jour le plan depuis la bibliothèque » (différences affichées
   broche par broche, objets à cocher, régénération en gardant les fils).
+
+## 1 ter. Importer une carte
+
+**Depuis Zuken** (source à privilégier) : exporter la liste des broches en CSV
+(colonnes *Component*, *Pin Name*, *Enet*, *Net*), puis *Bibliothèque > Importer
+une carte : export Zuken (CSV)…*. Si les colonnes portent d'autres noms (autre
+version de Zuken, autre CAO), l'outil demande de les associer.
+
+* Seuls les connecteurs sont proposés (repères CN, J, P, X) ; les autres
+  composants sont écartés et listés.
+* Nom retenu : *Enet* s'il est rempli, sinon *Net* ; un nom généré par Zuken
+  (SIGN007176…) n'est pas repris et la broche est **à vérifier**.
+
+**Depuis un schéma PDF** (cartes anciennes, sans export CAO) : *Importer une
+carte : schéma PDF…*. Le PDF doit être vectoriel (texte sélectionnable). L'outil
+reconnaît les connecteurs dessinés broche par broche (repère, numéro à côté,
+nom du signal dessous) et lit leur type dans la légende du folio. Rien n'est
+envoyé hors du poste.
+
+**Vérifier, puis enregistrer** : le dialogue montre chaque connecteur (à
+importer ou non, type à choisir quand plusieurs conviennent) et ses broches ;
+les broches à vérifier (sans nom, nom automatique, deux noms lus) sont
+surlignées. Corriger le nom, ou *Marquer vérifiée(s)*. Pour un PDF, l'aperçu
+montre le schéma, la broche choisie encadrée en rouge. *Comparer à la
+bibliothèque* liste les écarts avec la carte de même référence.
+
+Une carte **déjà en bibliothèque** n'a que son brochage remplacé : type,
+disposition, fonction et groupe des connecteurs, nature des broches inchangées
+et connecteurs non importés sont conservés ; l'ancienne version part dans la
+corbeille. Les plans qui utilisent la carte ne changent qu'avec *Mettre à jour
+le plan depuis la bibliothèque*.
 
 ## 2. Les notions
 

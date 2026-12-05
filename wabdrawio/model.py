@@ -185,6 +185,8 @@ class BoardConnector(BaseModel):
             if key in seen:
                 raise ValueError(f"{self.ref} : broche {p.n} en double")
             seen.add(key)
+        # ordre naturel quelle que soit la saisie (pins puis pins_text) : comparaisons fiables
+        self.pins.sort(key=lambda p: natural_key(p.n))
         return self
 
     def sorted_pins(self) -> list[Pin]:
