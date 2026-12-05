@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "wabdrawio-app",
+      "runtimeExecutable": "C:/Users/Flo/AppData/Local/Microsoft/WindowsApps/PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0/python.exe",
+      "runtimeArgs": ["-m", "wabdrawio.app.server", "out/plan.drawio", "--port", "8765"],
+      "port": 8765
+    }
+  ]
+}

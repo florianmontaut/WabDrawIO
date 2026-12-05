@@ -1,0 +1,19 @@
+# Types de connecteurs génériques (familles du plan AMI).
+# Les champs article_code / manufacturer_ref seront alimentés depuis la base
+# de référence interne, qui reste en local (local_data/connectors/).
+connector_types:
+  - {id: HE10_10, family: HE10, n_points: 10, caption: "HE10 10 pins"}
+  - {id: HE10_16, family: HE10, n_points: 16, caption: "HE10 16 pins"}
+  - {id: HE10_26, family: HE10, n_points: 26, caption: "HE10 26 pins"}
+  - {id: HE10_60, family: HE10, n_points: 60, caption: "HE10 60 pins"}
+  - {id: D3000_2x5_V,  family: D3000, n_points: 10, numbering: AB_rows, gender: male, orientation: vertical,   caption: "D3000 2x5 (Vertical, male)"}
+  - {id: D3000_2x8_H,  family: D3000, n_points: 16, numbering: AB_rows, gender: male, orientation: horizontal, caption: "D3000 2x8 (Horizontal, male)"}
+  - {id: D3000_2x10_V, family: D3000, n_points: 20, numbering: AB_rows, gender: male, orientation: vertical,   caption: "D3000 2x10 (Vertical, male)"}
+  - {id: D3000_2x10_H, family: D3000, n_points: 20, numbering: AB_rows, gender: male, orientation: horizontal, caption: "D3000 2x10 (Horizontal, male)"}
+  - {id: D3100_1x3, family: D3100, n_points: 3, caption: "D3100 1x3 pins"}
+  - {id: D3100_2x5, family: D3100, n_points: 10, numbering: AB_rows, caption: "D3100 2x5 pins"}
+  - {id: D3100_2x8, family: D3100, n_points: 16, numbering: AB_rows, caption: "D3100 2x8 pts"}
+  - {id: CPC_16_SS17, family: CPC, n_points: 16, caption: "CPC 16 pins SS17 type A"}
+  - {id: M12_A5, family: M12, n_points: 5, caption: "M12: A-coded, 5 pins"}
+  - {id: DSUB9_F, family: D-SUB, n_points: 9, gender: female, caption: "Female D-SUB9"}
+  - {id: MOLEX_2x2, family: Molex, n_points: 4, caption: "Molex 2x2 pins"}

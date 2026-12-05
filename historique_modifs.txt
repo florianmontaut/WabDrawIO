@@ -1,0 +1,3 @@
+﻿##########################
+#04/06/2026: création du projet
+#05/12/2026: J1 - nouveau socle : modèle YAML, générateur draw.io (5 formes, vues carte, mxlibrary), relecture des fils, régénération sans perte, application draw.io intégré. Ancien code PyQt retiré, prototype archivé dans samples/prototype.

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>WABdrawio</title>
+<style>
+  :root { --line:#c9ced6; --bg:#f4f6f9; --ink:#1d2330; --quiet:#5b6475; --accent:#1f5fbf; --err:#b42318; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font:13px/1.4 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  #app { display:grid; grid-template-columns: 280px 1fr; grid-template-rows: 1fr 170px; height:100%; }
+  aside { grid-row: 1 / 3; border-right:1px solid var(--line); overflow:auto; padding:12px; background:#fff; }
+  main { position:relative; }
+  iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
+  footer { border-top:1px solid var(--line); overflow:auto; padding:8px 12px; background:#fff; }
+  h1 { font-size:15px; margin:0 0 2px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--quiet); margin:16px 0 6px; }
+  .plan { color:var(--quiet); font-size:11.5px; word-break:break-all; }
+  .board { border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:8px; }
+  .board b { display:block; }
+  .board small { color:var(--quiet); }
+  .row { display:flex; gap:6px; margin-top:6px; align-items:center; }
+  input[type=text] { width:64px; padding:3px 5px; border:1px solid var(--line); border-radius:4px; font:inherit; }
+  button { padding:4px 8px; border:1px solid var(--accent); background:#fff; color:var(--accent); border-radius:4px; cursor:pointer; font:inherit; }
+  button:hover { background:var(--accent); color:#fff; }
+  select { font:inherit; padding:2px; }
+  #status { font-size:11.5px; color:var(--quiet); margin-top:8px; }
+  .err { color:var(--err); }
+  table { border-collapse:collapse; font-size:12px; }
+  td, th { padding:2px 10px 2px 0; text-align:left; }
+  th { color:var(--quiet); font-weight:600; }
+  .cols { display:grid; grid-template-columns: 1fr 1fr; gap:24px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <h1>WABdrawio</h1>
+    <div class="plan" id="plan">…</div>
+    <h2>Rendu des connecteurs</h2>
+    <select id="render">
+      <option value="table">Table draw.io</option>
+      <option value="ports">Ports (rectangles)</option>
+    </select>
+    <h2>Cartes de la bibliothèque</h2>
+    <div id="boards">Chargement…</div>
+    <div id="status"></div>
+  </aside>
+  <main><iframe id="drawio" title="draw.io"></iframe></main>
+  <footer>
+    <div class="cols">
+      <div><h2 style="margin-top:0">Contrôles (DRC)</h2><div id="drc">—</div></div>
+      <div><h2 style="margin-top:0">Fils relus sur le plan</h2><div id="wires">—</div></div>
+    </div>
+  </footer>
+</div>
+<script>
+const frame = document.getElementById('drawio');
+const $ = id => document.getElementById(id);
+let lastXml = null;
+
+frame.src = '/drawio/index.html?embed=1&proto=json&configure=1&spin=1&stealth=1&lang=fr&saveAndExit=0&noExitBtn=1&libraries=1';
+
+function post(msg) { frame.contentWindow.postMessage(JSON.stringify(msg), '*'); }
+function status(text, isErr) { $('status').textContent = text; $('status').className = isErr ? 'err' : ''; }
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+async function api(path, body) {
+  const res = await fetch(path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function showDrc(d) {
+  $('drc').innerHTML = d.errors.length
+    ? d.errors.map(e => `<div class="err">● ${esc(e)}</div>`).join('')
+    : '<div>Aucune erreur.</div>';
+  const w = d.wires;
+  $('wires').innerHTML = w.length
+    ? '<table><tr><th>Fil</th><th>De</th><th>Vers</th><th>Page</th></tr>' +
+      w.map(x => `<tr><td>${esc(x.label || x.id)}</td><td>${esc(x.a || '?')}</td><td>${esc(x.b || '?')}</td><td>${esc(x.page)}</td></tr>`).join('') + '</table>'
+    : '<div>Aucun fil tracé.</div>';
+}
+
+async function loadPlan() {
+  const p = await api('/api/plan');
+  $('plan').textContent = p.path;
+  post({action:'load', xml:p.xml, autosave:1, title:p.path.split(/[\\/]/).pop()});
+  showDrc(await api('/api/drc'));
+}
+
+async function savePlan(xml) {
+  lastXml = xml;
+  try { showDrc(await api('/api/plan', {xml})); status('Enregistré'); }
+  catch (e) { status('Échec de l\'enregistrement : ' + e.message, true); }
+}
+
+async function insertBoard(id, view) {
+  const instance = document.querySelector(`[data-inst="${id}"]`).value.trim();
+  try {
+    const r = await api('/api/insert', {board:id, view, instance, render:$('render').value, xml:lastXml});
+    post({action:'load', xml:r.xml, autosave:1});
+    showDrc(r);
+    const rep = r.report;
+    status(`${rep.replaced ? 'Carte régénérée' : 'Carte ajoutée'} sur la page « ${rep.page} »` +
+           (rep.orphan_wires.length ? ` — ${rep.orphan_wires.length} fil(s) orphelin(s)` : ''),
+           rep.orphan_wires.length > 0);
+  } catch (e) { status(e.message, true); }
+}
+
+async function loadBoards() {
+  const boards = await api('/api/boards');
+  $('boards').innerHTML = boards.map(b => `
+    <div class="board">
+      <b>${esc(b.title_fr)}</b><small>${esc(b.id)} · ${b.connectors} connecteurs</small>
+      <div class="row">Instance <input type="text" data-inst="${esc(b.id)}" value="${esc(b.prefix)}"></div>
+      <div class="row">
+        <button data-id="${esc(b.id)}" data-view="detailed">Câblage</button>
+        <button data-id="${esc(b.id)}" data-view="simplified">Synoptique</button>
+      </div>
+    </div>`).join('');
+  $('boards').querySelectorAll('button').forEach(btn =>
+    btn.addEventListener('click', () => insertBoard(btn.dataset.id, btn.dataset.view)));
+}
+
+window.addEventListener('message', ev => {
+  if (ev.source !== frame.contentWindow || typeof ev.data !== 'string') return;
+  let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+  switch (msg.event) {
+    case 'configure': post({action:'configure', config:{compressXml:false}}); break;
+    case 'init': loadPlan(); break;
+    case 'autosave': savePlan(msg.xml); break;
+    case 'save': savePlan(msg.xml).then(() => post({action:'status', message:'Enregistré', modified:false})); break;
+  }
+});
+
+loadBoards().catch(e => status(e.message, true));
+</script>
+</body>
+</html>

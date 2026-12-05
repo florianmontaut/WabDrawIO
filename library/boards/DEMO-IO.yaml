@@ -1,0 +1,87 @@
+# Carte FICTIVE de démonstration : couvre les 5 formes de tables.
+# Sert aux tests partagés (les cartes réelles restent dans local_data/).
+board_type:
+  id: DEMO-IO
+  schematic: DEMO-SCH
+  revision: A
+  name: {fr: Carte E/S de démonstration, en: Demo I/O board}
+  default_prefix: DEMO
+  connectors:
+    - ref: P1
+      type: HE10_10
+      function: Odd/even
+      group: Analog
+      layout: {style: dual_odd_even}
+      pins:
+        - {n: 1, name: +15V, kind: power}
+        - {n: 2, name: 0V, kind: ground}
+        - {n: 3, name: -15V, kind: power}
+        - {n: 4, name: 0V, kind: ground}
+        - {n: 5, name: +AIN_0}
+        - {n: 6, name: -AIN_0}
+        - {n: 7, name: +AIN_1}
+        - {n: 8, name: -AIN_1}
+        - {n: 9, name: NC}
+        - {n: 10, name: NC}
+    - ref: P2
+      type: HE10_10
+      function: Odd/even mirrored
+      group: Analog (mate)
+      layout: {style: dual_odd_even, mirror: true}
+      pins:
+        - {n: 1, name: 0V, kind: ground}
+        - {n: 2, name: +15V, kind: power}
+        - {n: 3, name: 0V, kind: ground}
+        - {n: 4, name: -15V, kind: power}
+        - {n: 5, name: -AIN_0}
+        - {n: 6, name: +AIN_0}
+    - ref: P3
+      type: D3000_2x5_V
+      function: A/B rows
+      group: Digital I/O
+      layout: {style: ab_rows}
+      pins:
+        - {n: A1, name: +24V, kind: power}
+        - {n: A2, name: DIN_0, dir: IN}
+        - {n: A3, name: DIN_1, dir: IN}
+        - {n: A4, name: REMOVED}
+        - {n: A5, name: DOUT_0, dir: OUT}
+        - {n: B1, name: 0V, kind: ground}
+        - {n: B2, name: DIN_2, dir: IN}
+        - {n: B3, name: DIN_3, dir: IN}
+        - {n: B4, name: NC}
+        - {n: B5, name: DOUT_1, dir: OUT}
+    - ref: P4
+      type: M12_A5
+      function: Single, pins left
+      group: CAN
+      layout: {style: single, pin_side: left}
+      pins:
+        - {n: 1, name: SHIELD, kind: ground}
+        - {n: 2, name: +V_CAN, kind: power}
+        - {n: 3, name: 0V_CAN, kind: ground}
+        - {n: 4, name: CAN_H}
+        - {n: 5, name: CAN_L}
+    - ref: P5
+      type: DSUB9_F
+      function: Single, pins right
+      group: RS422
+      layout: {style: single, pin_side: right}
+      pins:
+        - {n: 1, name: -RX}
+        - {n: 2, name: -TX}
+        - {n: 3, name: +RX}
+        - {n: 4, name: +TX}
+        - {n: 9, name: 0V_RS422, kind: ground}
+    - ref: P6
+      type: HE10_10
+      function: Two columns, incremental
+      group: Spare
+      layout: {style: dual_incremental}
+      pins:
+        - {n: 1, name: GPIO_0}
+        - {n: 2, name: GPIO_1}
+        - {n: 3, name: GPIO_2}
+        - {n: 4, name: GPIO_3}
+        - {n: 5, name: GPIO_4}
+        - {n: 6, name: GPIO_5}
