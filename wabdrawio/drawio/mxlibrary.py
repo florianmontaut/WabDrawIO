@@ -26,7 +26,7 @@ def _entry(title: str, cells, w: float, h: float) -> dict:
 
 
 def build_library(lib: Library, board_ids: Optional[list[str]] = None,
-                  render: Render = "table", lang: str = "en") -> str:
+                  render: Render = "ports", lang: str = "en") -> str:
     entries = []
     for bid in board_ids or sorted(lib.boards):
         board = lib.boards[bid]
