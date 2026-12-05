@@ -131,3 +131,17 @@ def test_new_plan_dialog_offscreen(tmp_path, monkeypatch):
     props.company.setPlainText("Ligne 1\n\nLigne 2")
     assert props.values()["title"] == "Titre" and props.values()["company"] == ["Ligne 1", "Ligne 2"]
     testing.dispose(dlg, props)
+
+
+def test_start_dialog_buttons_fit_their_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("QTSOCLE_DATA_DIR", str(tmp_path / "data"))
+    from qtsocle import testing
+    from wabdrawio.app.window import StartDialog
+    testing.get_app()
+    dlg = StartDialog()
+    for b in dlg.buttons.values():
+        assert b.minimumWidth() >= b.fontMetrics().horizontalAdvance(b.text())
+    assert dlg.minimumWidth() >= sum(b.minimumWidth() for b in dlg.buttons.values())
+    dlg.buttons["open"].click()
+    assert dlg.choice == "open"
+    testing.dispose(dlg)

@@ -135,6 +135,7 @@ class NewPlanDialog(QtWidgets.QDialog):
         lay.addWidget(QtWidgets.QLabel("Le gabarit apporte les catégories de fils, les emplacements et,\n"
                                        "pour un exemple, ses cartes. Le cartouche commence en révision A."))
         lay.addWidget(buttons)
+        fit_buttons(self)
         self.resize(520, 0)
         self._suggest()
 
@@ -185,6 +186,7 @@ class PropertiesDialog(QtWidgets.QDialog):
         lay = QtWidgets.QVBoxLayout(self)
         lay.addLayout(form)
         lay.addWidget(buttons)
+        fit_buttons(self)
         self.resize(460, 0)
 
     def values(self) -> dict:
@@ -193,17 +195,53 @@ class PropertiesDialog(QtWidgets.QDialog):
         return out
 
 
+def fit_buttons(dialog: QtWidgets.QWidget, margin: int = 36) -> int:
+    """Largeur minimale de chaque bouton d'après son texte (le thème ajoute des marges que
+    la taille calculée par Qt ne compte pas toujours : texte tronqué) ; renvoie leur somme."""
+    total = 0
+    for button in dialog.findChildren(QtWidgets.QPushButton):
+        width = button.fontMetrics().horizontalAdvance(button.text().replace("&", "")) + margin
+        button.setMinimumWidth(max(button.minimumWidth(), width))
+        total += button.minimumWidth()
+    return total
+
+
+class StartDialog(QtWidgets.QDialog):
+    """Accueil sans plan : nouveau plan, ouvrir, ou plan d'essai."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(APP_NAME)
+        self.choice = "scratch"
+        text = QtWidgets.QLabel("<b>Aucun plan ouvert.</b><br><br>Créer un nouveau plan à partir "
+                                "d'un gabarit, ou ouvrir un plan existant.")
+        text.setWordWrap(True)
+        row = QtWidgets.QHBoxLayout()
+        row.addStretch(1)
+        self.buttons = {}
+        for key, label in (("new", "Nouveau plan…"), ("open", "Ouvrir…"), ("scratch", "Plan d'essai")):
+            b = QtWidgets.QPushButton(label)
+            b.clicked.connect(lambda _=False, k=key: self._choose(k))
+            row.addWidget(b)
+            self.buttons[key] = b
+        self.buttons["new"].setDefault(True)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.addWidget(text)
+        lay.addSpacing(8)
+        lay.addLayout(row)
+        m = lay.contentsMargins()
+        self.setMinimumWidth(fit_buttons(self) + row.spacing() * 3 + m.left() + m.right())
+
+    def _choose(self, key: str):
+        self.choice = key
+        self.accept()
+
+
 def ask_start(parent=None) -> str:
     """Accueil sans plan : « new », « open » ou « scratch »."""
-    box = QtWidgets.QMessageBox(parent)
-    box.setWindowTitle(APP_NAME)
-    box.setText("Aucun plan ouvert.")
-    box.setInformativeText("Créer un nouveau plan à partir d'un gabarit, ou ouvrir un plan existant.")
-    new = box.addButton("Nouveau plan…", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-    opn = box.addButton("Ouvrir…", QtWidgets.QMessageBox.ButtonRole.ActionRole)
-    box.addButton("Plan d'essai", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-    box.exec()
-    return {new: "new", opn: "open"}.get(box.clickedButton(), "scratch")
+    dlg = StartDialog(parent)
+    dlg.exec()
+    return dlg.choice
 
 
 # --------------------------------------------------------------------------
