@@ -46,15 +46,45 @@ python -m wabdrawio.app out/plan.drawio                     # application : cart
 python -m pytest
 ```
 
+### Projet, fils, contrôles (J2)
+
+Un projet (YAML) liste les cartes posées (instances), les catégories de fils
+avec leurs plages de numéros, et le plan. Les dessinateurs tracent les fils
+dans draw.io (le dessin fait foi) ; l'outil numérote, contrôle et exporte.
+
+```powershell
+python -m wabdrawio.app --project local_data/projects/ami.yaml      # application sur un projet
+python -m wabdrawio plan   --project local_data/projects/ami.yaml   # pose toutes les cartes du projet
+python -m wabdrawio number --project local_data/projects/ami.yaml   # numéros + renvois « 67 - LV-P3/A6 »
+python -m wabdrawio drc    --project local_data/projects/ami.yaml --layer   # contrôles + surlignage rouge
+python -m wabdrawio export --project local_data/projects/ami.yaml -o fils.xlsx
+python -m wabdrawio import export_cao.csv --board 586675 --col-connector RefDes --col-pin Pin --col-name Net --filter "^P\d+$" --dry-run
+```
+
+- **Catégories** (`library/projects/default.yaml`, provisoire en attendant la
+  norme D5) : section de fil, nappe 1:1, barre de bus ; chacune a sa couleur et
+  sa plage de numéros. Un fil prend la catégorie du modèle glissé depuis la
+  section « Fils » de draw.io, sinon celle de son numéro, sinon de sa couleur.
+- **Nappe 1:1** : se trace de la broche 1 à la broche 1 ; elle relie toutes les
+  broches de même numéro (DRC et liste des fils conducteur par conducteur).
+- **Écart de signal** (noms différents aux deux bouts) : erreur DRC tant qu'il
+  n'est pas tranché ; dans l'application, « Retenir « X » » ou « Accepter l'écart »
+  (donnée `wab_signal` du fil).
+- **Import** CSV / Excel (sans dépendance) : colonnes au choix, filtre sur les
+  repères, rapport des broches ajoutées / supprimées / renommées.
+
 ## Organisation
 
 | Dossier | Contenu |
 | --- | --- |
-| `wabdrawio/model.py` | Modèle : `ConnectorType`, `BoardType`, `BoardConnector`, `Pin`, `PinLayout` |
-| `wabdrawio/drawio/` | XML draw.io : connecteurs (5 formes), vues carte, bibliothèque, relecture, régénération |
+| `wabdrawio/model.py` | Modèle : `ConnectorType`, `BoardType`, `BoardConnector`, `Pin`, `PinLayout`, `Project`, `WireCategory` |
+| `wabdrawio/drawio/` | XML draw.io : connecteurs (5 formes), vues carte, bibliothèque, relecture, régénération, fils |
+| `wabdrawio/drc.py` | Contrôles du plan et calque DRC |
+| `wabdrawio/exports.py`, `xlsx.py` | Liste des fils, nomenclature (Excel, sans dépendance) |
+| `wabdrawio/importers.py` | Import de brochages CSV / Excel |
 | `wabdrawio/app/` | Serveur local 127.0.0.1 + page hôte draw.io embarqué + fenêtre Qt |
-| `library/` | Types de connecteurs génériques, carte fictive (versionnés) |
-| `local_data/` | Cartes réelles (non versionnées) |
+| `library/` | Types de connecteurs génériques, carte fictive, catégories par défaut (versionnés) |
+| `local_data/` | Cartes, projets et plans réels (non versionnés) |
 | `samples/prototype/` | Premier prototype (référence historique) |
 
 ## Formes de tables de connecteurs (`layout.style`)

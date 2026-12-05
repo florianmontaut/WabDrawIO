@@ -77,13 +77,13 @@ def extract_wires(path_or_text: str | Path) -> list[Wire]:
     for page, model in read_models(path_or_text):
         cells = index_cells(model)
         labels: dict[str, list[str]] = {}
-        for c in cells.values():  # étiquettes posées sur une arête (enfants de l'arête)
+        for c in cells.values():  # étiquettes posées sur une arête (hors renvois :a / :b)
             parent = cells.get(c.parent or "")
-            if parent and parent.edge and c.value:
+            if parent and parent.edge and c.value and not c.id.endswith((":a", ":b")):
                 labels.setdefault(parent.id, []).append(c.value)
         for c in cells.values():
             if not c.edge:
                 continue
-            label = " ".join([c.value] + labels.get(c.id, [])).strip()
+            label = c.data.get("wab_wire") or " ".join([c.value] + labels.get(c.id, [])).strip()
             wires.append(Wire(c.id, pin_of(cells, c.source), pin_of(cells, c.target), label, page))
     return wires

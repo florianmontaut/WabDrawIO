@@ -57,7 +57,8 @@ def _free_x(cells) -> float:
 
 
 def merge_board_into_pages(pages: list, drawing: BoardDrawing,
-                           page: int | str = 0) -> MergeReport:
+                           page: int | str = 0,
+                           position: Optional[tuple[float, float]] = None) -> MergeReport:
     """Fusionne dans une liste [(nom, mxGraphModel)] (modifiée en place)."""
     if isinstance(page, str):
         idx = next((i for i, (n, _) in enumerate(pages) if n == page), None)
@@ -87,7 +88,8 @@ def merge_board_into_pages(pages: list, drawing: BoardDrawing,
                 root.remove(cells[cid].elem)
     else:
         frame = new_cells[0]
-        frame.geometry = Geometry(_free_x(cells), 40, frame.geometry.width, frame.geometry.height)
+        x, y = position if position else (_free_x(cells), 40)
+        frame.geometry = Geometry(x, y, frame.geometry.width, frame.geometry.height)
 
     for nc in new_cells:
         root.append(nc.to_xml())

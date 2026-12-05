@@ -29,7 +29,8 @@ def _store_python() -> bool:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="wabdrawio-app")
-    ap.add_argument("plan", nargs="?", default="out/plan.drawio")
+    ap.add_argument("plan", nargs="?", help="plan .drawio (défaut : celui du projet, sinon out/plan.drawio)")
+    ap.add_argument("--project", help="projet YAML (catégories de fils, instances, plan)")
     ap.add_argument("--browser", action="store_true", help="forcer le navigateur par défaut")
     ap.add_argument("--chromium-sandbox", action="store_true", help="ne jamais désactiver le bac à sable Chromium")
     ap.add_argument("--snapshot", help="capture la fenêtre dans ce PNG après chargement, puis quitte (contrôle)")
@@ -43,7 +44,8 @@ def main(argv=None) -> int:
     if _store_python() and not args.chromium_sandbox:
         os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
 
-    httpd, url = serve(Path(args.plan), port=0)  # port libre choisi par le système
+    httpd, url = serve(Path(args.plan) if args.plan else None, port=0,  # port libre choisi par le système
+                       project=Path(args.project) if args.project else None)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
     try:
@@ -89,7 +91,7 @@ def main(argv=None) -> int:
 
     app = QApplication(sys.argv)
     win = QMainWindow()
-    win.setWindowTitle(f"WABdrawio - {args.plan}")
+    win.setWindowTitle(f"WABdrawio - {args.plan or args.project or 'out/plan.drawio'}")
     view = QWebEngineView()
     page = LocalOnlyPage(view)
     view.setPage(page)

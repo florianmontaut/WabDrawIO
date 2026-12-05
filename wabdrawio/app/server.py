@@ -10,8 +10,10 @@ Sert :
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import mimetypes
+import socket
 import sys
 import threading
 import webbrowser
@@ -23,8 +25,11 @@ from urllib.parse import unquote, urlparse
 from ..drawio.board import draw_board_detailed, draw_board_simplified
 from ..drawio.core import graph_model, mxfile, read_models, to_string
 from ..drawio.merge import merge_board_into_pages
-from ..drawio.reader import extract_wires
-from ..library import load_library
+from ..drawio.mxlibrary import build_library, drawio_config_libraries
+from ..drawio.wires import category_of, number_wires, set_wire_signal
+from ..drc import index_plan, run_drc, signal_name, write_drc_layer
+from ..exports import export_wiring
+from ..library import load_library, load_project
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).resolve().parent / "static"
@@ -32,10 +37,29 @@ VENDOR = ROOT / "vendor" / "drawio"
 PAGES = {"detailed": "Câblage", "simplified": "Synoptique"}
 
 
+_GZ: dict[tuple[str, float], bytes] = {}
+_GZ_LOCK = threading.Lock()
+
+
+def _compressible(ctype: str) -> bool:
+    return ctype.startswith("text/") or ctype in ("application/javascript", "application/json",
+                                                  "application/xml", "image/svg+xml")
+
+
+def _gzip_cached(path: Path) -> bytes:
+    """Fichiers draw.io compressés une fois (app.min.js : 11 Mo -> ~3 Mo)."""
+    key = (str(path), path.stat().st_mtime)
+    with _GZ_LOCK:
+        if key not in _GZ:
+            _GZ[key] = gzip.compress(path.read_bytes(), compresslevel=6)
+        return _GZ[key]
+
+
 class AppState:
-    def __init__(self, plan: Path, roots: list[str]):
+    def __init__(self, plan: Path, roots: list[str], project: Path | None = None):
         self.plan = plan
         self.roots = roots
+        self.project_path = project
         self.lock = threading.Lock()
         if not plan.exists():
             plan.parent.mkdir(parents=True, exist_ok=True)
@@ -46,32 +70,58 @@ class AppState:
     def library(self):
         return load_library([ROOT / r for r in self.roots])
 
+    def project(self):
+        return load_project(self.project_path)
+
     def save(self, xml: str) -> None:
         pages = read_models(xml)  # valide et normalise (décompresse si besoin)
+        self.write(pages)
+
+    def write(self, pages) -> None:
         self.plan.write_text(to_string(mxfile(pages)), encoding="utf-8")
 
-    def drc(self) -> dict:
-        """Contrôles J1 : fils non accrochés + écarts de la bibliothèque."""
-        wires = extract_wires(self.plan)
-        lib = self.library()
-        errors = [f"Bibliothèque : {e}" for e in lib.check()]
-        for w in wires:
-            if not w.complete:
-                errors.append(f"Fil {w.label or w.id} ({w.page}) : extrémité non accrochée à une broche")
-        return {"wires": [w.__dict__ for w in wires], "errors": errors}
+    def drc(self, pages=None) -> dict:
+        """Résultat du DRC + liste des fils relus, pour le panneau du bas."""
+        pages = pages or read_models(self.plan)
+        lib, project = self.library(), self.project()
+        issues = run_drc(pages, lib, project)
+        idx = index_plan(pages)
+        wires = []
+        for w in sorted(idx.wires, key=lambda w: (w.number is None, w.number or 0)):
+            wires.append({"id": w.id, "number": w.number, "category": category_of(w, project).label,
+                          "a": w.a, "b": w.b, "page": w.page, "signal": w.signal,
+                          "sa": signal_name(lib, project, idx, w.a) if w.a else None,
+                          "sb": signal_name(lib, project, idx, w.b) if w.b else None})
+        return {"issues": [i.to_dict() for i in issues], "wires": wires,
+                "errors": [i.message for i in issues if i.severity == "E"]}
+
+    def with_layer(self, pages) -> dict:
+        """Écrit le calque DRC, enregistre, renvoie le plan à recharger + le DRC."""
+        issues = run_drc(pages, self.library(), self.project())
+        marks = write_drc_layer(pages, issues)
+        self.write(pages)
+        out = self.drc(pages)
+        out.update({"xml": self.plan.read_text(encoding="utf-8"), "marks": marks})
+        return out
 
 
 def make_handler(state: AppState):
     class Handler(BaseHTTPRequestHandler):
+        # connexions persistantes : draw.io charge des dizaines de fichiers d'un coup
+        protocol_version = "HTTP/1.1"
         def log_message(self, fmt, *args):  # silencieux
             pass
 
         # -------------------------------------------------- utilitaires
-        def _send(self, body: bytes, ctype: str, status=HTTPStatus.OK):
+        def _send(self, body: bytes, ctype: str, status=HTTPStatus.OK, cache: bool = False,
+                  gzipped: bool = False):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", "max-age=86400" if cache else "no-store")
+            if gzipped:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
             self.end_headers()
             # envoi par blocs : sous Windows, un seul write de ~11 Mo (app.min.js)
             # se terminait par une réinitialisation de connexion.
@@ -89,7 +139,10 @@ def make_handler(state: AppState):
             if base.resolve() not in path.parents and path != base.resolve() or not path.is_file():
                 return self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
             ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-            self._send(path.read_bytes(), ctype)
+            vendor = base == VENDOR
+            if vendor and "gzip" in self.headers.get("Accept-Encoding", "") and _compressible(ctype):
+                return self._send(_gzip_cached(path), ctype, cache=True, gzipped=True)
+            self._send(path.read_bytes(), ctype, cache=vendor)
 
         def _body(self) -> dict:
             n = int(self.headers.get("Content-Length", 0))
@@ -118,6 +171,15 @@ def make_handler(state: AppState):
                                    "xml": state.plan.read_text(encoding="utf-8")})
             if p == "/api/drc":
                 return self._json(state.drc())
+            if p == "/api/project":
+                pr = state.project()
+                return self._json({"id": pr.id, "title": pr.title,
+                                   "categories": [c.model_dump() for c in pr.categories]})
+            if p == "/api/mxlibrary.xml":  # bibliothèque à ouvrir dans draw.io desktop
+                lib, pr = state.library(), state.project()
+                return self._send(build_library(lib, project=pr).encode("utf-8"), "text/xml; charset=utf-8")
+            if p == "/api/drawio-config":  # sections de formes WABdrawio de draw.io intégré
+                return self._json(drawio_config_libraries(state.library(), state.project()))
             return self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
 
         def do_POST(self):
@@ -147,6 +209,27 @@ def make_handler(state: AppState):
                         out.update({"xml": state.plan.read_text(encoding="utf-8"),
                                     "report": rep.__dict__})
                         return self._json(out)
+                    # ---- J2 : fils
+                    if p in ("/api/number", "/api/check", "/api/signal", "/api/export") and data.get("xml"):
+                        state.save(data["xml"])
+                    if p == "/api/number":
+                        pages = read_models(state.plan)
+                        rep = number_wires(pages, state.project())
+                        out = state.with_layer(pages)
+                        out["numbered"] = rep.numbered
+                        out["exhausted"] = rep.exhausted
+                        return self._json(out)
+                    if p == "/api/check":
+                        return self._json(state.with_layer(read_models(state.plan)))
+                    if p == "/api/signal":
+                        pages = read_models(state.plan)
+                        if not set_wire_signal(pages, data["wire"], data.get("signal", "")):
+                            raise KeyError(f"fil introuvable : {data['wire']}")
+                        return self._json(state.with_layer(pages))
+                    if p == "/api/export":
+                        target = state.plan.with_name(state.plan.stem + "_fils.xlsx")
+                        export_wiring(target, read_models(state.plan), state.library(), state.project())
+                        return self._json({"path": str(target)})
             except Exception as exc:  # erreur renvoyée à l'interface
                 return self._json({"error": f"{type(exc).__name__}: {exc}"}, HTTPStatus.BAD_REQUEST)
             return self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
@@ -154,9 +237,38 @@ def make_handler(state: AppState):
     return Handler
 
 
-def serve(plan: Path, port: int = 8765, roots=None, open_browser: bool = False):
-    state = AppState(plan, roots or ["library", "local_data"])
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(state))
+class LocalServer(ThreadingHTTPServer):
+    # File d'attente de 5 connexions par défaut : sous Windows, les connexions en
+    # surnombre sont réinitialisées (ERR_CONNECTION_RESET) quand draw.io charge
+    # ses nombreux fichiers en parallèle.
+    request_queue_size = 128
+    daemon_threads = True
+
+    def shutdown_request(self, request):
+        """Fermeture « en douceur » (lingering close, comme Apache).
+
+        Sur ce poste, fermer la socket juste après l'envoi provoque des
+        réinitialisations de connexion (constaté aussi avec http.server de la
+        bibliothèque standard). On signale la fin d'envoi, on attend que le
+        client ferme de son côté (2 s au plus), puis on ferme.
+        """
+        try:
+            request.shutdown(socket.SHUT_WR)
+            request.settimeout(2.0)
+            while request.recv(65536):
+                pass
+        except OSError:
+            pass
+        self.close_request(request)
+
+
+def serve(plan: Path | None, port: int = 8765, roots=None, open_browser: bool = False,
+          project: Path | None = None):
+    if plan is None:
+        pr = load_project(project)
+        plan = Path(pr.plan) if pr.plan else Path("out/plan.drawio")
+    state = AppState(plan, roots or ["library", "local_data"], project)
+    httpd = LocalServer(("127.0.0.1", port), make_handler(state))
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     if open_browser:
         webbrowser.open(url)
@@ -167,12 +279,14 @@ def main(argv=None):
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(prog="wabdrawio-app")
-    ap.add_argument("plan", nargs="?", default="out/plan.drawio")
+    ap.add_argument("plan", nargs="?", help="plan .drawio (défaut : celui du projet, sinon out/plan.drawio)")
+    ap.add_argument("--project", help="projet YAML (catégories de fils, instances, plan)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--open", action="store_true", help="ouvre le navigateur par défaut")
     args = ap.parse_args(argv)
-    httpd, url = serve(Path(args.plan), args.port, open_browser=args.open)
-    print(f"WABdrawio : {url}  (plan : {args.plan}) - Ctrl+C pour arrêter")
+    httpd, url = serve(Path(args.plan) if args.plan else None, args.port, open_browser=args.open,
+                       project=Path(args.project) if args.project else None)
+    print(f"WABdrawio : {url} - Ctrl+C pour arrêter")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

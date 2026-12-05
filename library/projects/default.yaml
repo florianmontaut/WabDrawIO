@@ -1,0 +1,14 @@
+# Catégories de liaisons par défaut, reprises de la légende du plan de câblage AMI.
+# Les plages de numéros sont des normes maison PROVISOIRES (décision D5 à venir).
+project:
+  id: default
+  title: Catégories par défaut
+  default_category: signal
+  categories:
+    - {id: power,     label: "#7 AWG wire",                numbers: [1, 29],    stroke_color: "#000000", stroke_width: 3}
+    - {id: hv,        label: "#16 AWG HV wire",            numbers: [30, 49],   stroke_color: "#CC0000", stroke_width: 2}
+    - {id: signal,    label: "#16 AWG Signal wire",        numbers: [50, 199],  stroke_color: "#009900", stroke_width: 1.5}
+    - {id: ribbon26,  label: "1:1 26 pins ribbon cable",   numbers: [200, 206], kind: ribbon_1to1, stroke_color: "#0000FF", stroke_width: 2}
+    - {id: ribbon16,  label: "1:1 16 pins ribbon cable",   numbers: [207, 208], kind: ribbon_1to1, stroke_color: "#CC00CC", stroke_width: 2}
+    - {id: ribbon10,  label: "1:1 10 pins ribbon cable",   numbers: [209, 220], kind: ribbon_1to1, stroke_color: "#00AAAA", stroke_width: 2}
+    - {id: busbar,    label: "BUS bar",                    numbers: [300, 399], kind: busbar, stroke_color: "#808080", stroke_width: 5}
