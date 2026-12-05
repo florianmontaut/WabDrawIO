@@ -106,8 +106,10 @@
       <option value="ports">Ports (décision D1)</option>
       <option value="table">Table draw.io</option>
     </select>
+    <div id="boards-section">
     <h2>Cartes de la bibliothèque</h2>
     <div id="boards">Chargement…</div>
+    </div>
     <div id="status"></div>
   </aside>
   <main><iframe id="drawio" title="draw.io"></iframe></main>
@@ -386,8 +388,9 @@ $('btn-build').addEventListener('click', () => action('/api/build', null, r => {
   status(msg, r.warnings.length ? 'warn' : '');
 }));
 
-async function insertBoard(id, view) {
-  const instance = document.querySelector(`[data-inst="${id}"]`).value.trim();
+async function insertBoard(id, view, given) {
+  const field = document.querySelector(`[data-inst="${id}"]`);
+  const instance = given !== undefined ? given : (field ? field.value.trim() : '');
   try {
     const r = await api('/api/insert', {board:id, view, instance, render:$('render').value, xml:lastXml});
     reload(r.xml);
@@ -434,6 +437,15 @@ window.addEventListener('message', ev => {
 });
 
 loadBoards().catch(e => status(e.message, 'err'));
+
+// ---- fenêtre de l'application (J7) : le catalogue Qt remplace le panneau des cartes
+if (new URLSearchParams(location.search).get('shell') === 'qt') $('boards-section').style.display = 'none';
+window.wabInsertBoard = (id, view, instance) => insertBoard(id, view, instance);
+window.wabInsertConnector = spec => action('/api/insert-connector', Object.assign({render: $('render').value}, spec),
+  r => status(`Connecteur ${r.ref} posé sur le folio « ${r.page} »`));
+window.wabLibraryUpdate = keys => action('/api/library-update', {keys}, r =>
+  status(`${r.updated.length} objet(s) repris de la bibliothèque, plan régénéré` +
+         (r.warnings.length ? '\n' + r.warnings.join('\n') : ''), r.warnings.length ? 'warn' : ''));
 loadDisplay().catch(e => status(e.message, 'err'));
 </script>
 </body>

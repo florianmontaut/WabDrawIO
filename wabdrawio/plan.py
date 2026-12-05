@@ -27,6 +27,7 @@ from .drawio.reader import index_cells
 from .drawio.terminals import draw_terminal
 from .decisions import apply_signal_labels
 from .library import with_externals
+from .plan_library import effective_library, store_used
 from .drawio.wires import merge_obsolete_offpage
 from .model import FORMATS_MM, BoardInstance, DisplaySettings, Library, Project
 
@@ -188,6 +189,7 @@ def build_plan(pages: list, lib: Library, project: Project, render: str = "ports
     display = display or project.display
     if fmt:
         display = display.model_copy(update={"format": fmt})
+    lib = effective_library(lib, pages)      # copies du plan d'abord (pas de changement silencieux)
     warnings: list[str] = []
     items = _items(lib, project, display, render, lang, warnings, pages)
     wiring = [it for it in items if it.kind == "wiring"]
@@ -229,7 +231,7 @@ def build_plan(pages: list, lib: Library, project: Project, render: str = "ports
             warnings.append(f"{len(clash)} chevauchement(s) entre cartes / connecteurs ({', '.join(clash[:4])}"
                             f"{'…' if len(clash) > 4 else ''}) : les déplacer, ou « Réorganiser »")
     report.single_folio = len(pages_of_kind(pages, "wiring")) <= 1
-    finish(pages, project, s, the_fmt)
+    finish(pages, project, s, the_fmt, lib)
     return report
 
 
@@ -256,7 +258,7 @@ def overlapping(pages: list) -> list[str]:
     return out
 
 
-def finish(pages: list, project: Project, scale: float, fmt: str = "A3") -> None:
+def finish(pages: list, project: Project, scale: float, fmt: str = "A3", lib: Optional[Library] = None) -> None:
     """Ordre des folios (câblage puis synoptique) et cartouches à jour."""
     wiring = [pages[i] for i in pages_of_kind(pages, "wiring")]
     synoptic = [pages[i] for i in pages_of_kind(pages, "synoptic")]
@@ -268,6 +270,8 @@ def finish(pages: list, project: Project, scale: float, fmt: str = "A3") -> None
     from .project_store import store_project
     if pages:
         store_project(pages, project.model_copy(update={"instances": []}))
+        if lib is not None:   # copies des cartes et connecteurs utilisés
+            store_used(pages, lib, project)
 
 
 def plan_scale(pages: list, lib: Library, project: Project, render: str = "ports") -> float:

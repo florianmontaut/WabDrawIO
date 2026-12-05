@@ -40,6 +40,7 @@ def load_library(roots: Iterable[str | Path]) -> Library:
                 except Exception as exc:
                     raise LibraryError(f"{f}: {exc}") from exc
                 lib.connector_types[ct.id] = ct
+                lib.sources[f"type:{ct.id}"] = str(f)
         for f in sorted((root / "boards").glob("*.yaml")):
             data = _read_yaml(f).get("board_type")
             if not data:
@@ -49,6 +50,7 @@ def load_library(roots: Iterable[str | Path]) -> Library:
             except Exception as exc:
                 raise LibraryError(f"{f}: {exc}") from exc
             lib.boards[board.id] = board
+            lib.sources[f"board:{board.id}"] = str(f)
     return lib
 
 

@@ -158,7 +158,8 @@ def signal_name(lib: Library, project: Project, idx: PlanIndex, pin_ref: str) ->
 
 
 def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
-    lib = with_externals(lib, project)
+    from .plan_library import effective_library
+    lib = with_externals(effective_library(lib, pages), project)
     idx = index_plan(pages)
     # erreurs de bibliothèque des seules cartes posées dans le plan (et des connecteurs externes)
     used = set(idx.instances.values())
@@ -235,7 +236,8 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
                 issues += _check_ribbon(w, tag, lib, project, idx)
             elif not w.signal or w.signal == "*":
                 sa, sb = signal_name(lib, project, idx, w.a), signal_name(lib, project, idx, w.b)
-                if sa != sb:
+                # broche sans nom (connecteur posé seul) : prend le nom de l'autre extrémité
+                if sa != sb and sa != "" and sb != "":
                     i = Issue("E", "ecart_signal", f"{tag} : {w.a} « {sa} » ≠ {w.b} « {sb} »",
                               w.page, w.id, [w.a, w.b], [sa, sb])
                     if w.signal == "*":
@@ -320,7 +322,7 @@ def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: Pl
         ref_a, ref_b = f"{conn_of(w.a)}/{p.n}", f"{conn_of(w.b)}/{p.n}"
         sa = project.signals.get(ref_a, p.name)
         sb = project.signals.get(ref_b, q.name if q else None)
-        if sa != sb:
+        if sa != sb and sa != "" and sb != "":
             diffs.append(f"{p.n} : {sa} ≠ {sb}")
             pins += [ref_a, ref_b]
     if not diffs:

@@ -160,7 +160,8 @@ def summary_rows(pages: list, lib: Library, project: Project) -> list[list]:
 
 
 def export_wiring(path: str | Path, pages: list, lib: Library, project: Project) -> Path:
-    lib = with_externals(lib, project)
+    from .plan_library import effective_library
+    lib = with_externals(effective_library(lib, pages), project)
     issues = run_drc(pages, lib, project)
     sheets = [
         ("Fils", [WIRE_HEADER] + wire_rows(pages, lib, project, issues)),

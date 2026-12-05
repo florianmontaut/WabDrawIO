@@ -81,6 +81,9 @@ class ConnectorType(BaseModel):
     sealing: Optional[str] = None     # raccord : étanchéité
     diameter: Optional[float] = None  # raccord : Ø extérieur du tube (mm)
     pressure_max: Optional[float] = None  # bar
+    coding: Optional[str] = None      # codage (M12 A, B, D, X…)
+    # brochage modèle : broches d'un connecteur posé seul depuis la bibliothèque (noms à renseigner)
+    pins: list["Pin"] = Field(default_factory=list)
     numbering: str = "numeric"        # numeric | AB_rows
     gender: Optional[str] = None      # male / female
     orientation: Optional[str] = None # vertical / horizontal
@@ -122,6 +125,8 @@ class Pin(BaseModel):
 
     @model_validator(mode="after")
     def _infer_kind(self) -> "Pin":
+        if "kind" in self.model_fields_set:   # nature donnée explicitement (ex. brochage modèle sans nom)
+            return self
         upper = self.name.strip().upper()
         if self.kind == PinKind.SIGNAL and upper in ("NC", ""):
             self.kind = PinKind.NC
@@ -459,6 +464,8 @@ class Project(BaseModel):
 class Library(BaseModel):
     connector_types: dict[str, ConnectorType] = Field(default_factory=dict)
     boards: dict[str, BoardType] = Field(default_factory=dict)
+    # fichier d'origine de chaque objet : {"type:M12_A5_F": "...yaml", "board:586675": "...yaml"}
+    sources: dict[str, str] = Field(default_factory=dict)
 
     def check(self) -> list[str]:
         """Contrôles de cohérence de la bibliothèque (liste d'erreurs lisibles)."""
@@ -485,3 +492,19 @@ class Library(BaseModel):
                     if bad:
                         errors.append(f"{b.id}/{c.ref} : numéros non A/B {bad}")
         return errors
+
+
+ConnectorType.model_rebuild()
+
+
+def template_pins(ctype: ConnectorType) -> list[Pin]:
+    """Brochage d'un connecteur posé seul : le modèle du type, sinon 1..n (A1..Bn en rangées A/B),
+    broches sans nom, de nature « signal » (le nom vient de l'autre extrémité des fils)."""
+    if ctype.pins:
+        return [p.model_copy() for p in ctype.pins]
+    if ctype.numbering == "AB_rows":
+        half = (ctype.n_points + 1) // 2
+        numbers = [f"A{i}" for i in range(1, half + 1)] + [f"B{i}" for i in range(1, ctype.n_points - half + 1)]
+    else:
+        numbers = [str(i) for i in range(1, ctype.n_points + 1)]
+    return [Pin(n=n, name="", kind=PinKind.SIGNAL) for n in numbers]
