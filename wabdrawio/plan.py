@@ -25,6 +25,7 @@ from .drawio.layout import KIND_PREFIX, Placement, find_spot, pages_of_kind, pla
 from .drawio.folio import Rect
 from .drawio.reader import index_cells
 from .drawio.terminals import draw_terminal
+from .decisions import apply_signal_labels
 from .drawio.wires import merge_obsolete_offpage
 from .model import FORMATS_MM, BoardInstance, DisplaySettings, Library, Project
 
@@ -223,6 +224,7 @@ def finish(pages: list, project: Project, scale: float, fmt: str = "A3") -> None
     others = [p for p in pages if p not in wiring and p not in synoptic]
     pages[:] = wiring + synoptic + others
     apply_folios(pages, project, scale, fmt)
+    apply_signal_labels(pages, project.signals)   # noms retenus sur les broches régénérées
 
 
 def plan_scale(pages: list, lib: Library, project: Project, render: str = "ports") -> float:

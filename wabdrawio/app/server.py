@@ -34,6 +34,7 @@ from ..settings import clear_plan_setting, effective_display, save_plan_settings
 from ..drawio.mxlibrary import build_library, drawio_config_libraries
 from ..drawio.wires import category_of, number_wires, set_wire_signal
 from ..drc import index_plan, run_drc, signal_name, write_drc_layer
+from ..decisions import apply_signal_labels, set_waiver
 from ..exports import export_wiring
 from ..library import load_library, load_project
 
@@ -139,11 +140,13 @@ class AppState:
             d["locate"] = loc.wire(i.wire) if i.wire else loc.pins(i.pins)
             out_issues.append(d)
         return {"issues": out_issues, "wires": wires,
-                "errors": [i.message for i in issues if i.severity == "E"]}
+                "errors": [i.message for i in issues if i.counts]}
 
     def with_layer(self, pages) -> dict:
         """Écrit le calque DRC, enregistre, renvoie le plan à recharger + le DRC."""
-        issues = run_drc(pages, self.library(), self.project())
+        project = self.project()
+        apply_signal_labels(pages, project.signals)    # noms retenus affichés sur les broches
+        issues = run_drc(pages, self.library(), project)
         marks = write_drc_layer(pages, issues)
         self.write(pages)
         out = self.drc(pages)
@@ -341,6 +344,12 @@ def make_handler(state: AppState):
                         return self._json(out)
                     if p == "/api/check":
                         return self._json(state.with_layer(read_models(state.plan)))
+                    if p == "/api/waive":  # dérogation / ignorer / rétablir une erreur du DRC
+                        if data.get("xml"):
+                            state.save(data["xml"])
+                        pages = read_models(state.plan)
+                        set_waiver(pages, data["fp"], data.get("mode") or None, data.get("note", ""))
+                        return self._json(state.with_layer(pages))
                     if p == "/api/signal":
                         pages = read_models(state.plan)
                         if not set_wire_signal(pages, data["wire"], data.get("signal", "")):

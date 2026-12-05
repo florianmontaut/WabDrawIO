@@ -68,8 +68,14 @@ python -m wabdrawio import export_cao.csv --board 586675 --col-connector RefDes 
 - **Nappe 1:1** : se trace de la broche 1 à la broche 1 ; elle relie toutes les
   broches de même numéro (DRC et liste des fils conducteur par conducteur).
 - **Écart de signal** (noms différents aux deux bouts) : erreur DRC tant qu'il
-  n'est pas tranché ; dans l'application, « Retenir « X » » ou « Accepter l'écart »
-  (donnée `wab_signal` du fil).
+  n'est pas tranché. « Retenir « X » » enregistre le nom sur le fil
+  (`wab_signal`) et l'affiche, en italique, sur la broche dont le nom carte
+  diffère (nom carte en info-bulle), y compris après régénération.
+- **Décisions du DRC** sur toute erreur : « Dérogation » (justification
+  facultative, surlignage gris) ou « Ignorer » (à traiter plus tard,
+  surlignage orange) ; « Rétablir » annule. Elles sont mémorisées dans le plan
+  et visent un écart précis : s'il change, l'erreur réapparaît. Elles figurent
+  dans la feuille DRC de l'export Excel.
 - **Import** CSV / Excel (sans dépendance) : colonnes au choix, filtre sur les
   repères, rapport des broches ajoutées / supprimées / renommées.
 

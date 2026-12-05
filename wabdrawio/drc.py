@@ -27,6 +27,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from typing import Optional
 
+from .decisions import fingerprint, load_waivers
 from .drawio.folio import clear_layer
 from .drawio.reader import CellInfo, abs_rect, index_cells
 from .drawio.wires import (PairingIssue, PlanWire, category_of, conn_of, is_wiring_page, logical_wires,
@@ -45,6 +46,14 @@ class Issue:
     wire: Optional[str] = None
     pins: list[str] = field(default_factory=list)
     choices: list[str] = field(default_factory=list)   # noms proposés pour trancher un écart
+    status: str = "active"   # active | derogation | ignore
+    note: str = ""           # justification d'une dérogation
+    fp: str = ""             # empreinte (dérogations / erreurs ignorées)
+
+    @property
+    def counts(self) -> bool:
+        """Erreur qui compte (ni dérogation, ni ignorée)."""
+        return self.severity == "E" and self.status == "active"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -155,11 +164,14 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
         if w.complete and not bad_end:
             if cat.kind == "ribbon_1to1":
                 issues += _check_ribbon(w, tag, lib, project, idx)
-            elif not w.signal:
+            elif not w.signal or w.signal == "*":
                 sa, sb = signal_name(lib, project, idx, w.a), signal_name(lib, project, idx, w.b)
                 if sa != sb:
-                    issues.append(Issue("E", "ecart_signal", f"{tag} : {w.a} « {sa} » ≠ {w.b} « {sb} »",
-                                        w.page, w.id, [w.a, w.b], [sa, sb]))
+                    i = Issue("E", "ecart_signal", f"{tag} : {w.a} « {sa} » ≠ {w.b} « {sb} »",
+                              w.page, w.id, [w.a, w.b], [sa, sb])
+                    if w.signal == "*":
+                        i.status, i.note = "derogation", "écart accepté"
+                    issues.append(i)
 
     for n, ws in numbers.items():
         if len(ws) > 1:
@@ -169,6 +181,12 @@ def run_drc(pages: list, lib: Library, project: Project) -> list[Issue]:
         if len(ws) > 1:
             nums = ", ".join(str(w.number or w.id) for w in ws)
             issues.append(Issue("A", "broche_multiple", f"{pin} reçoit {len(ws)} fils ({nums})", ws[0].page, ws[0].id, [pin]))
+    waivers = load_waivers(pages)
+    for i in issues:
+        i.fp = fingerprint(i.code, i.wire, i.message)
+        decision = waivers.get(i.fp)
+        if decision:
+            i.status, i.note = decision["mode"], decision.get("note", "")
     return issues
 
 
@@ -188,7 +206,7 @@ def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: Pl
     if len(ca.pins) != len(cb.pins):
         return [Issue("E", "nappe_incompatible", f"{tag} : {conn_of(w.a)} ({len(ca.pins)} br.) et "
                       f"{conn_of(w.b)} ({len(cb.pins)} br.) n'ont pas le même nombre de broches", w.page, w.id, [w.a, w.b])]
-    if w.signal:
+    if w.signal and w.signal != "*":
         return []
     diffs, pins = [], []
     for p in ca.sorted_pins():
@@ -202,20 +220,32 @@ def _check_ribbon(w: PlanWire, tag: str, lib: Library, project: Project, idx: Pl
     if not diffs:
         return []
     shown = " ; ".join(diffs[:6]) + (f" ; … (+{len(diffs) - 6})" if len(diffs) > 6 else "")
-    return [Issue("E", "ecart_signal", f"{tag} (nappe {conn_of(w.a)} ↔ {conn_of(w.b)}) : {len(diffs)} écart(s) : {shown}",
-                  w.page, w.id, pins, ["*"])]
+    i = Issue("E", "ecart_signal", f"{tag} (nappe {conn_of(w.a)} ↔ {conn_of(w.b)}) : {len(diffs)} écart(s) : {shown}",
+              w.page, w.id, pins, [])
+    if w.signal == "*":
+        i.status, i.note = "derogation", "écart accepté"
+    return [i]
 
 
 # --------------------------------------------------------------------------
 # Calque DRC : surlignage des broches en cause
 # --------------------------------------------------------------------------
+MARK_COLORS = {"active": "#FF0000", "ignore": "#FF9900", "derogation": "#9E9E9E"}
+MARK_PRIORITY = {"active": 3, "ignore": 2, "derogation": 1}
+
+
 def write_drc_layer(pages: list, issues: list[Issue]) -> int:
-    """Remplace le calque DRC de chaque page ; renvoie le nombre de surlignages."""
-    flagged: dict[str, str] = {}
+    """Remplace le calque DRC de chaque page ; renvoie le nombre de surlignages.
+    Rouge : erreur ; orange : erreur ignorée ; gris : dérogation."""
+    flagged: dict[str, tuple[str, str]] = {}
     for i in issues:
-        if i.severity == "E":
-            for p in i.pins:
-                flagged.setdefault(p, i.message)
+        if i.severity != "E":
+            continue
+        for p in i.pins:
+            cur = flagged.get(p)
+            if cur is None or MARK_PRIORITY[i.status] > MARK_PRIORITY[cur[0]]:
+                label = {"active": "", "ignore": "Ignoré : ", "derogation": "Dérogation : "}[i.status]
+                flagged[p] = (i.status, label + i.message + (f" ({i.note})" if i.note else ""))
     count = 0
     for name, model in pages:
         root = model.find("root")
@@ -229,12 +259,14 @@ def write_drc_layer(pages: list, issues: list[Issue]) -> int:
         # calque verrouillé, au-dessus du dessin : on ne peut ni y dessiner ni déplacer les marques
         ET.SubElement(root, "mxCell", {"id": DRC_LAYER, "value": "DRC", "style": "locked=1;", "parent": "0"})
         for ref, cell in marks:
+            status, tip = flagged[ref]
+            color = MARK_COLORS[status]
             x, y, w, h = abs_rect(cells, cell.id)
-            obj = ET.SubElement(root, "object", {"label": "", "tooltip": flagged[ref], "wab_type": "drc_mark",
-                                                 "id": f"wab:drc:{ref}"})
+            obj = ET.SubElement(root, "object", {"label": "", "tooltip": tip, "wab_type": "drc_mark",
+                                                 "wab_status": status, "id": f"wab:drc:{ref}"})
             r = ET.SubElement(obj, "mxCell", {
                 "parent": DRC_LAYER, "vertex": "1",
-                "style": "rounded=0;fillColor=#FF0000;opacity=35;strokeColor=#FF0000;strokeWidth=2;connectable=0;"})
+                "style": f"rounded=0;fillColor={color};opacity=35;strokeColor={color};strokeWidth=2;connectable=0;"})
             ET.SubElement(r, "mxGeometry", {"x": f"{x - 2:.1f}", "y": f"{y - 2:.1f}",
                                             "width": f"{w + 4:.1f}", "height": f"{h + 4:.1f}", "as": "geometry"})
             count += 1

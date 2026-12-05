@@ -26,6 +26,7 @@ from .drawio.merge import merge_board, merge_board_into_pages
 from .drawio.mxlibrary import write_library
 from .drawio.reader import extract_wires
 from .drawio.wires import number_wires
+from .decisions import apply_signal_labels
 from .drc import run_drc, write_drc_layer
 from .exports import export_wiring
 from .importers import diff_board, extract_pins, merge_into_board_yaml, read_table
@@ -171,13 +172,17 @@ def cmd_drc(args) -> int:
     pages = read_models(path)
     issues = run_drc(pages, lib, project)
     for i in issues:
-        print(f"{'ERREUR' if i.severity == 'E' else 'avert.'} {i.code:<18} {i.message}")
+        kind = {"derogation": "dérog.", "ignore": "ignoré"}.get(i.status, "ERREUR" if i.severity == "E" else "avert.")
+        print(f"{kind:<7} {i.code:<18} {i.message}" + (f"  [{i.note}]" if i.note else ""))
     if args.layer:
+        apply_signal_labels(pages, project.signals)
         n = write_drc_layer(pages, issues)
         _save(path, pages)
         print(f"calque DRC : {n} broche(s) surlignée(s)")
-    errors = sum(i.severity == "E" for i in issues)
-    print(f"{errors} erreur(s), {len(issues) - errors} avertissement(s)")
+    errors = sum(i.counts for i in issues)
+    waived = sum(i.status != "active" for i in issues)
+    warns = sum(i.severity == "A" and i.status == "active" for i in issues)
+    print(f"{errors} erreur(s), {warns} avertissement(s), {waived} dérogation(s) / ignorée(s)")
     return 1 if errors else 0
 
 

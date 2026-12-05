@@ -21,7 +21,8 @@ def wire_rows(pages: list, lib: Library, project: Project, issues: list[Issue] |
     by_wire: dict[str, list[str]] = {}
     for i in issues:
         if i.wire and i.severity == "E":
-            by_wire.setdefault(i.wire, []).append(i.code)
+            tag = {"derogation": f"{i.code} (dérogation)", "ignore": f"{i.code} (ignoré)"}.get(i.status, i.code)
+            by_wire.setdefault(i.wire, []).append(tag)
     rows = []
     for w in sorted(idx.wires, key=lambda w: (w.number is None, w.number or 0, w.id)):
         cat = category_of(w, project)
@@ -38,12 +39,12 @@ def wire_rows(pages: list, lib: Library, project: Project, issues: list[Issue] |
                     a, b = f"{conn_of(w.a)}/{p.n}", f"{conn_of(w.b)}/{p.n}"
                     sa = project.signals.get(a, p.name)
                     sb = project.signals.get(b, q.name if q else "")
-                    kept = sa if sa == sb else ("écart accepté" if w.signal == "*" else (w.signal or ""))
+                    kept = sa if sa == sb else ("dérogation" if w.signal == "*" else (w.signal or ""))
                     rows.append([f"{num}.{p.n}" if num != "" else "", cat.label, a, sa, b, sb, kept, w.page, drc])
                 continue
         sa = signal_name(lib, project, idx, w.a) if w.a else ""
         sb = signal_name(lib, project, idx, w.b) if w.b else ""
-        kept = sa if sa == sb else ("écart accepté" if w.signal == "*" else (w.signal or ""))
+        kept = sa if sa == sb else ("dérogation" if w.signal == "*" else (w.signal or ""))
         rows.append([num, cat.label, w.a or "?", sa or "", w.b or "?", sb or "", kept or "", w.page, drc])
     return rows
 
@@ -101,7 +102,9 @@ def export_wiring(path: str | Path, pages: list, lib: Library, project: Project)
         ("Connecteurs", [["Repère", "Carte", "Désignation", "Type", "Points", "Broches câblées",
                           "Code article", "Fabricant"]] + connector_rows(pages, lib, project)),
         ("Synthèse", [["Catégorie", "Type", "Plage", "Fils", "Numéros utilisés"]] + summary_rows(pages, lib, project)),
-        ("DRC", [["Gravité", "Règle", "Message", "Page"]] +
-         [["Erreur" if i.severity == "E" else "Avertissement", i.code, i.message, i.page] for i in issues]),
+        ("DRC", [["Gravité", "Règle", "Message", "Page", "Statut", "Justification"]] +
+         [["Erreur" if i.severity == "E" else "Avertissement", i.code, i.message, i.page,
+           {"active": "à traiter", "derogation": "dérogation", "ignore": "ignoré"}[i.status], i.note]
+          for i in issues]),
     ]
     return write_xlsx(path, sheets)

@@ -38,6 +38,10 @@
   th { color:var(--quiet); font-weight:600; position:sticky; top:22px; background:#fff; }
   .cats { font-size:11.5px; color:var(--quiet); }
   .issue.loc, #wires tr.loc { cursor:pointer; }
+  .derog, .issue.derog { color:#616161; }
+  .ign, .issue.ign { color:#B25E00; }
+  details { margin-top:6px; }
+  summary { cursor:pointer; }
   .issue.loc:hover, #wires tr.loc:hover td { background:#eef3fb; }
   #files { font-size:11.5px; margin-top:6px; }
   #files div { display:flex; gap:6px; align-items:center; margin-top:4px; word-break:break-all; }
@@ -132,23 +136,40 @@ async function api(path, body, timeoutMs) {
 
 function showDrc(d) {
   const issues = d.issues || [];
-  const errs = issues.filter(i => i.severity === 'E').length;
-  const head = issues.length
-    ? `<div class="${errs ? 'err' : 'warn'}"><b>${errs} erreur(s), ${issues.length - errs} avertissement(s)</b></div>`
-    : '<div class="okc"><b>Aucune erreur.</b></div>';
-  $('drc').innerHTML = head + issues.map((i, k) => {
-    const choices = (i.choices || []).filter(c => c !== null && c !== undefined);
-    const btns = (i.code === 'ecart_signal' && i.wire)
-      ? '<div class="row">' + choices.map(c => c === '*'
-          ? `<button class="small" data-wire="${esc(i.wire)}" data-signal="*">Accepter l'écart</button>`
-          : `<button class="small" data-wire="${esc(i.wire)}" data-signal="${esc(c)}">Retenir « ${esc(c)} »</button>`).join('')
-        + (choices.includes('*') ? '' : `<button class="small" data-wire="${esc(i.wire)}" data-signal="*">Accepter l'écart</button>`)
-        + '</div>' : '';
+  const active = issues.map((i, k) => [i, k]).filter(([i]) => i.status === 'active');
+  const derog = issues.map((i, k) => [i, k]).filter(([i]) => i.status === 'derogation');
+  const ignored = issues.map((i, k) => [i, k]).filter(([i]) => i.status === 'ignore');
+  const errs = active.filter(([i]) => i.severity === 'E').length;
+  const warns = active.length - errs;
+  let html = active.length
+    ? `<div class="${errs ? 'err' : 'warn'}"><b>${errs} erreur(s), ${warns} avertissement(s)</b></div>`
+    : '<div class="okc"><b>Aucune erreur à traiter.</b></div>';
+  const item = ([i, k], cls) => {
+    const choices = (i.choices || []).filter(c => c !== null && c !== undefined && c !== '*');
+    let btns = '';
+    if (i.status === 'active') {
+      btns = '<div class="row">'
+        + (i.code === 'ecart_signal' && i.wire
+            ? choices.map(c => `<button class="small" data-wire="${esc(i.wire)}" data-signal="${esc(c)}">Retenir « ${esc(c)} »</button>`).join('')
+            : '')
+        + `<button class="small" data-fp="${k}" data-mode="derogation" title="Écart accepté en connaissance de cause (surligné en gris)">Dérogation</button>`
+        + `<button class="small" data-fp="${k}" data-mode="ignore" title="Mettre de côté pour plus tard (surligné en orange)">Ignorer</button>`
+        + '</div>';
+    } else {
+      btns = `<div class="row">${i.note ? `<span class="cats">${esc(i.note)}</span>` : ''}`
+        + `<button class="small" data-fp="${k}" data-mode="" title="L'erreur redevient à traiter">Rétablir</button></div>`;
+    }
     const loc = i.locate ? ` loc" data-k="${k}" title="Cliquer pour localiser dans le plan` : '';
-    return `<div class="issue ${i.severity === 'E' ? 'err' : 'warn'}${loc}">● ${esc(i.message)}${btns}</div>`;
-  }).join('');
+    return `<div class="issue ${cls}${loc}">● ${esc(i.message)}${btns}</div>`;
+  };
+  html += active.map(x => item(x, x[0].severity === 'E' ? 'err' : 'warn')).join('');
+  if (derog.length) html += `<details open><summary class="derog"><b>Dérogations (${derog.length})</b></summary>${derog.map(x => item(x, 'derog')).join('')}</details>`;
+  if (ignored.length) html += `<details open><summary class="ign"><b>Ignorées (${ignored.length})</b></summary>${ignored.map(x => item(x, 'ign')).join('')}</details>`;
+  $('drc').innerHTML = html;
   $('drc').querySelectorAll('button[data-wire]').forEach(b =>
     b.addEventListener('click', ev => { ev.stopPropagation(); chooseSignal(b.dataset.wire, b.dataset.signal); }));
+  $('drc').querySelectorAll('button[data-fp]').forEach(b =>
+    b.addEventListener('click', ev => { ev.stopPropagation(); waive(issues[+b.dataset.fp], b.dataset.mode || null); }));
   $('drc').querySelectorAll('.issue.loc').forEach(el =>
     el.addEventListener('click', () => locate(issues[+el.dataset.k].locate)));
 
@@ -156,7 +177,7 @@ function showDrc(d) {
   $('wires').innerHTML = w.length
     ? '<table><tr><th>N°</th><th>Catégorie</th><th>De</th><th>Vers</th><th>Signal</th></tr>' +
       w.map(x => {
-        const sig = x.signal === '*' ? 'écart accepté' : (x.signal || (x.sa === x.sb ? x.sa : `${x.sa ?? '?'} ≠ ${x.sb ?? '?'}`));
+        const sig = x.signal === '*' ? 'dérogation' : (x.signal || (x.sa === x.sb ? x.sa : `${x.sa ?? '?'} ≠ ${x.sb ?? '?'}`));
         return `<tr class="${x.locate ? 'loc' : ''}" data-k="${w.indexOf(x)}"><td>${esc(x.number ?? '—')}</td><td>${esc(x.category)}</td><td>${esc(x.a || '?')}</td><td>${esc(x.b || '?')}</td><td>${esc(sig)}</td></tr>`;
       }).join('') + '</table>'
     : '<div>Aucun fil tracé.</div>';
@@ -201,11 +222,21 @@ async function loadDisplay() {
   $('dispinfo').textContent = `Police minimale ${d.min_font_pt} pt ; formats ${d.formats.join(', ')}`;
 }
 
-function reload(xml) { post({action:'load', xml, autosave:1}); }
+// Après un rechargement, draw.io peut encore envoyer une sauvegarde automatique de l'ancien plan :
+// elle écraserait la décision qui vient d'être prise (numéros, signal retenu, dérogation).
+// On ignore donc les sauvegardes jusqu'à ce que draw.io confirme le chargement (événement « load »).
+let awaitingLoad = false, loadTimer = null, loadEvents = 0;
+function expectLoad() {
+  awaitingLoad = true;
+  clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => { awaitingLoad = false; }, 3000);   // sécurité : jamais bloqué
+}
+function reload(xml) { expectLoad(); post({action:'load', xml, autosave:1}); }
 
 async function loadPlan() {
   const p = await api('/api/plan');
   $('plan').textContent = p.path;
+  expectLoad();
   post({action:'load', xml:p.xml, autosave:1, title:p.path.split(/[\\/]/).pop()});
   showDrc(await api('/api/drc'));
 }
@@ -226,7 +257,17 @@ async function action(path, extra, done) {
 }
 
 function chooseSignal(wire, signal) {
-  action('/api/signal', {wire, signal}, () => status(signal === '*' ? 'Écart accepté' : `Signal retenu : ${signal}`));
+  action('/api/signal', {wire, signal}, () => status(`Signal retenu : ${signal} (étiquettes des broches mises à jour)`));
+}
+
+function waive(issue, mode) {
+  let note = '';
+  if (mode === 'derogation') {
+    note = window.prompt('Justification de la dérogation (facultative) :', '');
+    if (note === null) return;           // annulé
+  }
+  action('/api/waive', {fp: issue.fp, mode, note}, () =>
+    status({derogation: 'Dérogation enregistrée', ignore: 'Erreur ignorée'}[mode] || 'Erreur rétablie'));
 }
 
 $('btn-number').addEventListener('click', () => action('/api/number', null, r => {
@@ -313,8 +354,9 @@ window.addEventListener('message', ev => {
   switch (msg.event) {
     case 'configure': configure(); break;
     case 'init': loadPlan(); break;
-    case 'autosave': savePlan(msg.xml); break;
-    case 'save': savePlan(msg.xml).then(() => post({action:'status', message:'Enregistré', modified:false})); break;
+    case 'load': awaitingLoad = false; clearTimeout(loadTimer); loadEvents++; break;
+    case 'autosave': if (!awaitingLoad) savePlan(msg.xml); break;
+    case 'save': if (!awaitingLoad) savePlan(msg.xml).then(() => post({action:'status', message:'Enregistré', modified:false})); break;
   }
 });
 
