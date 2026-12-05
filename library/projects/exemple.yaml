@@ -1,0 +1,56 @@
+# Modèle de projet WABdrawio, commenté (carte fictive DEMO-IO).
+# Copier dans local_data/projects/<projet>.yaml pour un projet réel (non versionné).
+project:
+  id: "EX-0001"                      # n° du plan de câblage
+  title: Équipement d'exemple
+  plan: out/exemple.drawio           # fichier du plan (un projet réel : local_data/plans/...)
+  categories_from: default.yaml      # catégories de fils et plages de numéros (norme D5 provisoire)
+
+  # Cartes posées : une ligne par carte montée ; « instance » = préfixe de repère (LV, OF1…)
+  instances:
+    - {board: DEMO-IO, instance: E1}
+    - {board: DEMO-IO, instance: E2, connector_scale: 0.8}   # taille propre à cette carte
+
+  # Repère client d'un connecteur de carte (affiché en rouge à côté du repère)
+  aliases:
+    E1-P4: J2
+
+  # Connecteurs hors carte, à brochage (broches « J3/1 »)
+  connectors:
+    - ref: J3
+      type: DSUB9_F
+      function: Liaison série client
+      layout: {style: single, pin_side: right}
+      pins_text: |
+        1 -RX
+        2 -TX
+        3 +RX
+        4 +TX
+        9 0V_RS422
+
+  # Bornes à un point (X1…, PE), sur le câblage et/ou le synoptique
+  terminals:
+    - {id: X1, label: "+24V", page: both}
+    - {id: PE, label: "GROUND", page: wiring}
+
+  # Noms de signaux propres au projet (sinon : nom de la carte)
+  signals:
+    "E1-P3/A2": MARCHE
+
+  # Mise en page : un seul folio si possible, police imprimée >= 7 pt
+  display:
+    formats: [A3, A2, A1, A0]
+    min_font_pt: 7
+    connector_scale: 1.0
+    route_clearance: 12
+
+  # Cartouche du plan de câblage (et, si besoin, synoptic_title_block)
+  title_block:
+    drawing_number: "X EX-0001"
+    title: Plan de câblage d'exemple
+    subtitle: Équipement d'exemple
+    company: ["Société", "Adresse"]
+    drawn: ABC
+    date: "2026-12-05"
+    revisions:
+      - {rev: A, date: "2026-12-05", description: Première émission, author: ABC}

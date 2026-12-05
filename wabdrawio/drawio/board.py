@@ -35,7 +35,8 @@ def _title(board: BoardType, lang: str) -> str:
 
 def draw_board_detailed(lib: Library, board: BoardType, instance: Optional[str] = None,
                         x: float = 0, y: float = 0, parent: str = "1",
-                        render: Render = "ports", lang: str = "en", k: float = 1.0) -> BoardDrawing:
+                        render: Render = "ports", lang: str = "en", k: float = 1.0,
+                        aliases: Optional[dict[str, str]] = None) -> BoardDrawing:
     """Cadre bleu pointillé + une table par connecteur, rangées en colonnes.
     k : taille d'affichage des connecteurs (1 = 100 %)."""
     instance = instance or board.default_prefix
@@ -48,7 +49,8 @@ def draw_board_detailed(lib: Library, board: BoardType, instance: Optional[str] 
     max_x, max_y = 0.0, 0.0
     for conn in board.connectors:
         ctype = lib.connector_types[conn.type]
-        d = draw_connector(instance, conn, ctype, 0, 0, parent=root_id, render=render, k=k)
+        d = draw_connector(instance, conn, ctype, 0, 0, parent=root_id, render=render, k=k,
+                           alias=(aliases or {}).get(f"{instance}-{conn.ref}", ""))
         if col_y > title_h and col_y + d.height > max_col_h:
             col_x += col_w + gap_x
             col_y, col_w = title_h, 0.0

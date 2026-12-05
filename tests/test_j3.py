@@ -217,7 +217,7 @@ def test_pdf_export_is_a3(tmp_path, lib, project):
 
 
 def test_cell_dropped_on_generated_layer_is_never_deleted(lib, project):
-    """Une table arrachée à son connecteur et tombée sur le calque DRC n'est pas effacée
+    """Une broche arrachée à son connecteur et tombée sur le calque DRC n'est pas effacée
     par le DRC ; la régénération la remplace sans doublon."""
     from collections import Counter
     from wabdrawio.drc import DRC_LAYER, write_drc_layer, Issue
@@ -226,13 +226,13 @@ def test_cell_dropped_on_generated_layer_is_never_deleted(lib, project):
     model = pages[0][1]
     write_drc_layer(pages, [Issue("E", "x", "x", pins=["DEMO-P3/A2"])])
     cells = index_cells(model)
-    table = cells["wab:table:DEMO:P3"]
+    table = cells["wab:pin:DEMO:P3:A2"]
     (table.elem if table.elem.tag == "mxCell" else table.elem.find("mxCell")).set("parent", DRC_LAYER)
     write_drc_layer(pages, [])                                  # régénération du calque DRC
     cells = index_cells(model)
-    assert "wab:table:DEMO:P3" in cells and cells["wab:table:DEMO:P3"].parent == "1"
+    assert "wab:pin:DEMO:P3:A2" in cells and cells["wab:pin:DEMO:P3:A2"].parent == "1"
     build_plan(pages, lib, project, relayout=True)
     for _, m in pages:
         ids = Counter(e.get("id") for e in m.find("root"))
         assert not [i for i, n in ids.items() if n > 1]
-    assert index_cells(pages[0][1])["wab:table:DEMO:P3"].parent == "wab:conn:DEMO:P3"
+    assert index_cells(pages[0][1])["wab:pin:DEMO:P3:A2"].parent == "wab:conn:DEMO:P3"

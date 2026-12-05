@@ -8,6 +8,8 @@
  *   current()                  folio affiché
  * et prévient la page hôte (window.parent.wabHost.onCellsMoved) quand le
  * dessinateur déplace des éléments, pour relancer le routage des fils.
+ * Un connecteur de carte se déplace dans le cadre de sa carte, sans en sortir ;
+ * un connecteur externe se place librement.
  */
 (function () {
   'use strict';
@@ -83,10 +85,81 @@
       return n;
     }
 
+    // ---- connecteurs déplaçables : libres sur le calque (connecteurs externes),
+    //      bornés au cadre de leur carte (connecteurs de carte)
+    function wabType(cell) {
+      return cell != null && cell.value != null && typeof cell.value === 'object' && cell.value.getAttribute
+        ? cell.value.getAttribute('wab_type') : null;
+    }
+    function isBoard(cell) { return wabType(cell) === 'board'; }
+    function isConnector(cell) { return wabType(cell) === 'connector'; }
+
+    // un connecteur de carte ne quitte pas sa carte
+    var handler = graph.graphHandler;
+    var shouldRemove = handler.shouldRemoveCellsFromParent;
+    handler.shouldRemoveCellsFromParent = function (parent, cells, evt) {
+      for (var i = 0; i < cells.length; i++) {
+        if (isConnector(cells[i]) && isBoard(model.getParent(cells[i]))) return false;
+      }
+      return shouldRemove.apply(this, arguments);
+    };
+    // une carte n'accepte pas de connecteur venu d'ailleurs (connecteur externe, autre carte)
+    var validDrop = graph.isValidDropTarget;
+    graph.isValidDropTarget = function (target, cells, evt) {
+      if (isBoard(target) && cells) {
+        for (var i = 0; i < cells.length; i++) {
+          if (isConnector(cells[i]) && model.getParent(cells[i]) !== target) return false;
+        }
+      }
+      return validDrop.apply(this, arguments);
+    };
+
+    // emprise d'un connecteur, libellé débordant compris (coordonnées de son parent)
+    function extent(cell) {
+      var g = cell.getGeometry();
+      var r = g.x + g.width, b = g.y + g.height;
+      for (var i = 0; i < model.getChildCount(cell); i++) {
+        var cg = model.getChildAt(cell, i).getGeometry();
+        if (cg != null && !cg.relative) {
+          r = Math.max(r, g.x + cg.x + cg.width);
+          b = Math.max(b, g.y + cg.y + cg.height);
+        }
+      }
+      return {r: r, b: b};
+    }
+
+    function clampToBoards(cells) {
+      model.beginUpdate();
+      try {
+        cells.forEach(function (cell) {
+          var board = model.getParent(cell);
+          if (!isConnector(cell) || !isBoard(board)) return;
+          var g = cell.getGeometry(), fg = board.getGeometry();
+          if (g == null || fg == null) return;
+          var st = graph.getCellStyle(board);
+          var top = (parseFloat(st.fontSize) || 13) + 10;     // bandeau du titre de la carte
+          var e = extent(cell), pad = 4;
+          var dx = 0, dy = 0;
+          if (e.r > fg.width - pad) dx = fg.width - pad - e.r;
+          if (g.x + dx < pad) dx = pad - g.x;
+          if (e.b > fg.height - pad) dy = fg.height - pad - e.b;
+          if (g.y + dy < top) dy = top - g.y;
+          if (dx !== 0 || dy !== 0) {
+            g = g.clone();
+            g.x += dx; g.y += dy;
+            model.setGeometry(cell, g);
+          }
+        });
+      } finally {
+        model.endUpdate();
+      }
+    }
+
     // déplacement d'éléments par le dessinateur -> la page hôte relance le routage
     var timer = null;
     graph.addListener(mxEvent.CELLS_MOVED, function (sender, evt) {
       var cells = evt.getProperty('cells') || [];
+      clampToBoards(cells);
       var ids = cells.filter(function (c) { return !model.isEdge(c); }).map(function (c) { return c.id; });
       if (ids.length === 0) return;
       clearTimeout(timer);
@@ -104,7 +177,8 @@
       applyRoutes: applyRoutes,
       // XML du folio affiché (positions à jour, sans attendre la sauvegarde automatique)
       pageXml: function () { return mxUtils.getXml(ui.editor.getGraphXml()); },
-      current: function () { return ui.currentPage ? ui.currentPage.getName() : null; }
+      current: function () { return ui.currentPage ? ui.currentPage.getName() : null; },
+      graph: function () { return graph; }   // diagnostic
     };
     try {
       if (window.parent && window.parent.wabHost && window.parent.wabHost.onBridgeReady) {

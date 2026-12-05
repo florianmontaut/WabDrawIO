@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .drawio.wires import category_of, conn_of, split_pin
 from .drc import Issue, index_plan, is_terminal, lib_pin, run_drc, signal_name
+from .library import with_externals
 from .model import Library, Project
 from .xlsx import write_xlsx
 
@@ -36,6 +37,8 @@ def wire_rows(pages: list, lib: Library, project: Project, issues: list[Issue] |
             if ca and cb:
                 for p in ca.sorted_pins():
                     q = cb.pin(p.n)
+                    if q is None:
+                        continue
                     a, b = f"{conn_of(w.a)}/{p.n}", f"{conn_of(w.b)}/{p.n}"
                     sa = project.signals.get(a, p.name)
                     sb = project.signals.get(b, q.name if q else "")
@@ -96,6 +99,7 @@ def summary_rows(pages: list, lib: Library, project: Project) -> list[list]:
 
 
 def export_wiring(path: str | Path, pages: list, lib: Library, project: Project) -> Path:
+    lib = with_externals(lib, project)
     issues = run_drc(pages, lib, project)
     sheets = [
         ("Fils", [WIRE_HEADER] + wire_rows(pages, lib, project, issues)),

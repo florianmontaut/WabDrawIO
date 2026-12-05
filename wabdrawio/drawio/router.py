@@ -30,6 +30,9 @@ BEND = 40.0        # pénalité par coude (px)
 SHARED = 6.0       # surcoût relatif d'un tronçon déjà emprunté par un autre fil
 TRACK = 8.0        # écart entre fils parallèles dans un même couloir (px)
 TRACKS = 6         # pistes parallèles ajoutées de part et d'autre de chaque zone d'exclusion
+HARD = 3.0         # marge infranchissable autour d'un connecteur (px)
+SOFT = 5.0         # surcoût d'un tronçon dans une zone d'exclusion : évitée, mais franchissable
+                   # quand les connecteurs sont trop serrés (petite taille d'affichage)
 DIRS = {"L": (-1, 0), "R": (1, 0), "U": (0, -1), "D": (0, 1)}
 
 
@@ -65,23 +68,36 @@ class PageRouter:
         self.model = model
         self.c = clearance
         self.cells = index_cells(model)
-        self.obstacles: list[Rect] = []
+        self.obstacles: list[Rect] = []   # obstacles durs (forme + HARD)
+        self.soft: list[Rect] = []        # zones d'exclusion (forme + marge réglable)
         self.owner: dict[str, int] = {}
         for c in self.cells.values():
             kind = c.data.get("wab_type")
             if kind in ("connector", "terminal_group", "offpage"):
-                x, y, w, h = abs_rect(self.cells, c.id)
+                x, y, w, h = self._shape_rect(c.id)
                 self.owner[c.id] = len(self.obstacles)
-                self.obstacles.append(_inflate(Rect(x, y, w, h), clearance))
+                self.obstacles.append(_inflate(Rect(x, y, w, h), HARD))
+                self.soft.append(_inflate(Rect(x, y, w, h), max(clearance, HARD)))
         # zone de routage : intérieur du cadre du folio ; cartouche et légende sont des obstacles
         if any(e.get("id") == FOLIO_LAYER for e in model.find("root")):
             g = folio_geometry_of(model)
             self.bounds = g.inner
             for r in (g.title_block, g.legend):
-                self.obstacles.append(_inflate(r, clearance))
+                self.obstacles.append(_inflate(r, HARD))
+                self.soft.append(_inflate(r, max(clearance, HARD)))
         else:
             self.bounds = Rect(0, 0, float(model.get("pageWidth", 1654)), float(model.get("pageHeight", 1169)))
         self.used: set[tuple] = set()
+
+    def _shape_rect(self, cid: str) -> tuple[float, float, float, float]:
+        """Emprise d'une forme et de ses enfants (le libellé sous un connecteur compris)."""
+        x, y, w, h = abs_rect(self.cells, cid)
+        x1, y1 = x + w, y + h
+        for c in self.cells.values():
+            if c.parent == cid and not c.edge:
+                cx, cy, cw, ch = abs_rect(self.cells, c.id)
+                x, y, x1, y1 = min(x, cx), min(y, cy), max(x1, cx + cw), max(y1, cy + ch)
+        return x, y, x1 - x, y1 - y
 
     # ------------------------------------------------------------ extrémités
     def end(self, cid: str, toward: tuple[float, float]) -> Optional[End]:
@@ -119,7 +135,12 @@ class PageRouter:
         bx0, by0, w, h = self.bounds.x + 2, self.bounds.y + 2, self.bounds.right - 2, self.bounds.bottom - 2
         xs.update((bx0, w))
         ys.update((by0, h))
-        for o in self.obstacles:
+        inner = max(1, int(self.c // TRACK))
+        for o in self.obstacles:          # pistes dans la zone d'exclusion (franchissable si besoin)
+            for k in range(inner + 1):
+                xs.update((o.x - k * TRACK, o.right + k * TRACK))
+                ys.update((o.y - k * TRACK, o.bottom + k * TRACK))
+        for o in self.soft:
             # bord de la zone d'exclusion + pistes parallèles vers l'extérieur
             for k in range(TRACKS + 1):
                 xs.update((o.x - k * TRACK, o.right + k * TRACK))
@@ -155,11 +176,23 @@ class PageRouter:
                         hseg[i * ny + j] = 1
                     if inside_x and j < j1:
                         vseg[i * ny + j] = 1
-        return node, hseg, vseg
+        # tronçons dans une zone d'exclusion : franchissables, mais coûteux
+        hsoft = bytearray(nx * ny)
+        vsoft = bytearray(nx * ny)
+        for o in self.soft:
+            i0, i1 = bisect.bisect_left(xs, o.x), bisect.bisect_right(xs, o.right) - 1
+            j0, j1 = bisect.bisect_left(ys, o.y), bisect.bisect_right(ys, o.bottom) - 1
+            for i in range(i0, i1 + 1):
+                for j in range(j0, j1 + 1):
+                    if o.y < ys[j] < o.bottom and i < i1:
+                        hsoft[i * ny + j] = 1
+                    if o.x < xs[i] < o.right and j < j1:
+                        vsoft[i * ny + j] = 1
+        return node, hseg, vseg, hsoft, vsoft
 
     # ------------------------------------------------------------ A*
     def _astar(self, xs, ys, blocked, a, b, start_dir, end_dir):
-        node, hseg, vseg = blocked
+        node, hseg, vseg, hsoft, vsoft = blocked
         ny = len(ys)
         si, sj = xs.index(a[0]), ys.index(a[1])
         ti, tj = xs.index(b[0]), ys.index(b[1])
@@ -192,7 +225,9 @@ class PageRouter:
                     continue
                 seg = (min(i, ni), min(j, nj), dx != 0)
                 length = abs(xs[ni] - xs[i]) + abs(ys[nj] - ys[j])
-                cost = length * (1 + SHARED if seg in self.used else 1) + (BEND if nd != d else 0)
+                soft = hsoft[min(i, ni) * ny + j] if dx else vsoft[i * ny + min(j, nj)]
+                cost = (length * (1 + SHARED if seg in self.used else 1) * (SOFT if soft else 1)
+                        + (BEND if nd != d else 0))
                 ns = (ni, nj, nd)
                 ng = g + cost
                 if ng < dist.get(ns, 1e18):

@@ -6,3 +6,4 @@
 #05/12/2026: J3 (suite) - formats A4 a A0 et police minimale avec choix automatique (un seul folio), taille des connecteurs reglable, routage des fils avec zones d exclusion, clic sur une erreur DRC pour localiser, calques generes durcis.
 #05/12/2026: DRC - noms retenus affichés sur les broches, dérogation (gris) / ignorer (orange) / rétablir, sauvegardes automatiques en retard de draw.io ignorées.
 #05/12/2026: dérogations non justifiées visibles (avertissement + encadré imprimé sur le folio).
+#05/12/2026: J4 - révisions (instantané, cartouche, différentiel), connecteurs externes et alias, import de listes de fils, nappe tolérante aux broches NC, guide utilisateur et protocole du pilote.

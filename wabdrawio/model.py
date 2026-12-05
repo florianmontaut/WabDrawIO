@@ -288,6 +288,10 @@ class Project(BaseModel):
     categories: list[WireCategory] = Field(default_factory=list)
     instances: list[BoardInstance] = Field(default_factory=list)
     terminals: list[Terminal] = Field(default_factory=list)
+    # connecteurs hors carte, à brochage (ex. J3 : D-SUB9 sur nappe) ; broches « J3/1 »
+    connectors: list[BoardConnector] = Field(default_factory=list)
+    # repère client d'un connecteur de carte : {"LV-P1": "J1"}
+    aliases: dict[str, str] = Field(default_factory=dict)
     signals: dict[str, str] = Field(default_factory=dict)  # nom projet : {"LV-P1/7": "BTMU_OK"}
     title_block: TitleBlock = Field(default_factory=TitleBlock)
     # le synoptique est un document distinct (ex. 586652) : son cartouche, à défaut celui du câblage

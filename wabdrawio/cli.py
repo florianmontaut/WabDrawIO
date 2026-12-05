@@ -33,6 +33,9 @@ from .importers import diff_board, extract_pins, merge_into_board_yaml, read_tab
 from .library import load_library, load_project
 from .pdf import export_pdf
 from .plan import build_plan
+from .drawio.router import route_pages
+from .revisions import archive, diff_plans, export_diff, new_revision
+from .wire_import import import_wires_file
 from .settings import effective_display, save_plan_settings
 
 DEFAULT_ROOTS = ["library", "local_data"]
@@ -229,6 +232,61 @@ def cmd_import(args) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- J4
+def cmd_revision(args) -> int:
+    project = load_project(args.project)
+    path = _plan_path(argparse.Namespace(file=args.file), project)
+    pages, res = new_revision(path, project, args.rev, args.desc or "", args.author or "")
+    finish_folios(pages, project)
+    _save(path, pages)
+    archive(path, res)
+    print(f"révision {res.revision.rev} ({res.revision.date}) : {res.revision.description}")
+    print(f"  instantané : {res.snapshot}")
+    if res.diff_file:
+        print(f"  différentiel avec {res.compared_to.name} : {res.diff_file}")
+    return 0
+
+
+def cmd_diff(args) -> int:
+    project = load_project(args.project)
+    d = diff_plans(read_models(Path(args.old)), read_models(Path(args.new)), project)
+    for c in d.changes:
+        print(f"  {c.kind:<9} {c.action:<12} {c.item}" + (f" : {c.before} -> {c.after}" if c.before or c.after else ""))
+    print(d.summary())
+    if args.output:
+        print(f"{export_diff(args.output, d, f'{args.old} -> {args.new}')} écrit")
+    return 0
+
+
+def cmd_import_wires(args) -> int:
+    lib, _ = _lib(args)
+    project = load_project(args.project)
+    path = _plan_path(argparse.Namespace(file=args.plan), project)
+    pages = read_models(path)
+    rep = import_wires_file(pages, args.table, project, args.sheet)
+    for line in rep.added:
+        print(f"  + {line}")
+    for line in rep.skipped:
+        print(f"  = {line}")
+    for line in rep.errors:
+        print(f"  ERREUR {line}", file=sys.stderr)
+    if rep.added and not args.dry_run:
+        number_wires(pages, project)
+        route_pages(pages, effective_display(project, path).route_clearance)
+        _save(path, pages)
+    print(f"{len(rep.added)} fil(s) importé(s), {len(rep.skipped)} ignoré(s), {len(rep.errors)} erreur(s)"
+          + (" (simulation)" if args.dry_run else ""))
+    return 1 if rep.errors else 0
+
+
+def finish_folios(pages, project) -> None:
+    """Cartouches à jour (révisions) sans changer la mise en page."""
+    from .drawio.folio import apply_folios, folio_geometry_of
+    if pages:
+        g = folio_geometry_of(pages[0][1])
+        apply_folios(pages, project, g.s, g.fmt)
+
+
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):  # console Windows en cp1252
         try:
@@ -308,6 +366,27 @@ def main(argv=None) -> int:
     im.add_argument("--prefix")
     im.add_argument("--dry-run", action="store_true")
     im.set_defaults(func=cmd_import)
+
+    rv = with_project(sub.add_parser("revision", help="nouvelle révision : instantané, cartouche, différentiel"))
+    rv.add_argument("--rev", help="lettre (défaut : suivante)")
+    rv.add_argument("--desc", help="description (défaut : résumé du différentiel)")
+    rv.add_argument("--author")
+    rv.set_defaults(func=cmd_revision)
+
+    df = sub.add_parser("diff", help="différences entre deux plans")
+    df.add_argument("old")
+    df.add_argument("new")
+    df.add_argument("--project")
+    df.add_argument("-o", "--output", help="classeur Excel des différences")
+    df.set_defaults(func=cmd_diff)
+
+    iw = sub.add_parser("import-wires", help="importe une liste de fils (Excel / CSV) dans le plan")
+    iw.add_argument("table")
+    iw.add_argument("--plan", help="plan .drawio (défaut : celui du projet)")
+    iw.add_argument("--project")
+    iw.add_argument("--sheet")
+    iw.add_argument("--dry-run", action="store_true")
+    iw.set_defaults(func=cmd_import_wires)
 
     args = p.parse_args(argv)
     return args.func(args)

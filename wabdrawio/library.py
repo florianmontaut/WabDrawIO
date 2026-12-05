@@ -76,3 +76,16 @@ def load_project(path: str | Path | None = None) -> Project:
         return Project(**data)
     except Exception as exc:
         raise LibraryError(f"{path}: {exc}") from exc
+
+
+EXTERNAL_BOARD = "__ext__"
+
+
+def with_externals(lib: Library, project: Project) -> Library:
+    """Bibliothèque complétée des connecteurs externes du projet (carte virtuelle « __ext__ »,
+    instance vide : broches « J3/1 »)."""
+    if not project.connectors or EXTERNAL_BOARD in lib.boards:
+        return lib
+    ext = BoardType(id=EXTERNAL_BOARD, name={"fr": "Connecteurs externes", "en": "External connectors"},
+                    default_prefix="", connectors=list(project.connectors))
+    return lib.model_copy(update={"boards": {**lib.boards, EXTERNAL_BOARD: ext}})
